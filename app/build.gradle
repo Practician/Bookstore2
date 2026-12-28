@@ -14,11 +14,11 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.bookparser.app"
+        applicationId "com.bookparser.app2"
         minSdk 26
         targetSdk 34
-        versionCode 49
-        versionName "7.48"
+        versionCode 1
+        versionName "1.0"
         
         vectorDrawables { 
             useSupportLibrary = true
@@ -45,7 +45,7 @@ android {
 
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
-            outputFileName = "Bookstore-${variant.versionName}.apk"
+            outputFileName = "Bookstore2-${variant.versionName}.apk"
         }
         if (variant.buildType.name == 'release') {
             def obfuscateTask = tasks.register("obfuscateHtmlAssets${variant.name.capitalize()}") {
