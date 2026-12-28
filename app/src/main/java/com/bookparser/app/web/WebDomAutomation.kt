@@ -316,7 +316,8 @@ class WebDomAutomation(private val webView: WebView) {
                         for (var ti = 0; ti < titleInputs.length; ti++) {
                             var inp = titleInputs[ti];
                             var nm = (inp.name || '') + ' ' + (inp.id || '');
-                            if (!/title|topic/i.test(nm)) continue;
+                            if (/desc/i.test(nm)) continue;
+                            if (!/(^|\s)(topic_?title|title)(\s|$)/i.test(nm)) continue;
                             if (/\d+\s*-\s*\d+/.test(inp.value)) {
                                 inp.value = inp.value.replace(/(\d+)\s*-\s*(\d+)/, function(m, s, e) {
                                     return numInt > parseInt(e, 10) ? s + '-' + numInt : m;
@@ -355,11 +356,26 @@ class WebDomAutomation(private val webView: WebView) {
                         .replace(/https?:\/\/\S+/gi, '')
                         .replace(/\bwww\.\S+/gi, '')
                         .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '')
+                        .split('\n').filter(function(l) {
+                            return !/(первый|предыдущий|второй|следующий)\s+том/i.test(l)
+                                && !/читать\s+(на|здесь|тут)/i.test(l);
+                        }).join('\n')
                         .replace(/[ \t]{2,}/g, ' ')
                         .replace(/\n{3,}/g, '\n\n')
                         .trim() : '';
-                    var norm = function(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); };
-                    var annotSame = annotClean && norm(text).indexOf(norm(annotClean).substring(0, 120)) !== -1;
+                    var stripLinks = function(s) {
+                        return s.replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
+                            .replace(/https?:\/\/\S+/gi, '')
+                            .replace(/\bwww\.\S+/gi, '')
+                            .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '');
+                    };
+                    var norm = function(s) { return stripLinks(s).toLowerCase().replace(/[^a-zа-яё0-9]+/gi, ' ').trim(); };
+                    var annotNorm = norm(annotClean);
+                    var textNorm = norm(text);
+                    var annotSame = annotClean && (
+                        textNorm.indexOf(annotNorm.substring(0, 100)) !== -1
+                        || (annotNorm.length > 200 && textNorm.indexOf(annotNorm.substring(100, 220)) !== -1)
+                    );
                     if (annotClean && !annotSame && text.indexOf('Содержание:') === -1) {
                         var head = (series ? series + (num ? ' ' + num : '') : num)
                             + (bookTitle ? '. ' + bookTitle : '');
@@ -466,10 +482,6 @@ class WebDomAutomation(private val webView: WebView) {
                         ta = best;
                     }
                     if (!ta) return '0';
-                    // Очищаем поля файлов: вложения уже загружены, иначе
-                    // предпросмотр/сохранение загрузит их второй раз.
-                    var fis = document.querySelectorAll('input[type="file"]');
-                    for (var fi = 0; fi < fis.length; fi++) { try { fis[fi].value = ''; } catch(e) {} }
                     function findId(name) {
                         // Сначала ссылки на скачивание: /dl/post/<id>/<имя>
                         var links = document.querySelectorAll('a[href*="/dl/post/"]');
@@ -487,12 +499,17 @@ class WebDomAutomation(private val webView: WebView) {
                         for (var i = 0; i < els.length; i++) {
                             var el = els[i];
                             if (!el.textContent || el.textContent.indexOf(name) === -1) continue;
-                            if (el.textContent.length > name.length + 120) continue;
-                            var html = el.outerHTML || '';
-                            var m = html.match(/\/dl\/post\/(\d+)\//)
-                                || html.match(/attachment[^0-9]{0,20}(\d{8,})/i)
-                                || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{8,})/i);
-                            if (m) return m[1];
+                            if (el.textContent.length > name.length + 200) continue;
+                            var node = el;
+                            for (var depth = 0; depth < 4 && node; depth++) {
+                                var html = node.outerHTML || '';
+                                var m = html.match(/\/dl\/post\/(\d+)\//)
+                                    || html.match(/attachment[^0-9]{0,30}(\d{8,})/i)
+                                    || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{8,})/i)
+                                    || html.match(/insert[^0-9]{0,30}(\d{8,})/i);
+                                if (m) return m[1];
+                                node = node.parentElement;
+                            }
                         }
                         return null;
                     }
@@ -532,6 +549,10 @@ class WebDomAutomation(private val webView: WebView) {
                         inserted++;
                     });
                     if (inserted > 0) {
+                        // Очищаем поля файлов: вложения уже загружены, иначе
+                        // предпросмотр/сохранение загрузит их второй раз.
+                        var fis = document.querySelectorAll('input[type="file"]');
+                        for (var fi = 0; fi < fis.length; fi++) { try { fis[fi].value = ''; } catch(e) {} }
                         ta.value = text;
                         ta.dispatchEvent(new Event('input', { bubbles: true }));
                         ta.dispatchEvent(new Event('change', { bubbles: true }));

@@ -1743,8 +1743,13 @@ class MainActivity : AppCompatActivity() {
                             if (ok) appended1 = true
                         }
                     }
-                    val tags = withContext(Dispatchers.Main) {
-                        webDomAutomation.insertAttachmentTags(pendingEditCoverNames, pendingEditBookNames)
+                    var tags = 0
+                    for (attempt in 0 until 12) {
+                        tags = withContext(Dispatchers.Main) {
+                            webDomAutomation.insertAttachmentTags(pendingEditCoverNames, pendingEditBookNames)
+                        }
+                        if (tags > 0) break
+                        delay(2000)
                     }
                     pendingEditCoverNames = emptyList()
                     pendingEditBookNames = emptyList()
