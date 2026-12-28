@@ -156,6 +156,11 @@ class WebDomAutomation(private val webView: WebView) {
                     || document.getElementById('ed-1');
 
                 if (ta) {
+                    if (num) {
+                        var reason = document.querySelector('input[name*="reason" i]')
+                            || document.querySelector('input[name*="edit" i][type="text"]');
+                        if (reason) reason.value = num + ' книга';
+                    }
                     ta.value = text;
                     ta.dispatchEvent(new Event('input', { bubbles: true }));
                     ta.dispatchEvent(new Event('change', { bubbles: true }));
@@ -230,6 +235,209 @@ class WebDomAutomation(private val webView: WebView) {
             if (continuation.isActive) continuation.resume(result?.contains("OK") == true)
         }
     }
+
+    /**
+     * Дописывает BB-код в конец существующего текста поста (правка первого
+     * поста при продолжении серии). Существующий текст не затирается.
+     */
+    suspend fun appendBbCode(bbCode: String): Boolean = suspendCancellableCoroutine { continuation ->
+        val escaped = bbCode.escapeJs()
+        webView.evaluateJavascript(
+            """(function() {
+                var text = '$escaped';
+                var ta = document.querySelector('textarea[name="Post"]')
+                    || document.querySelector('textarea[name="post"]')
+                    || document.getElementById('ed-0')
+                    || document.getElementById('ed-1');
+                if (ta) {
+                    if (ta.value.indexOf(text.substring(0, 60)) === -1) {
+                        ta.value = ta.value.replace(/\s+$/, '') + '\n\n' + text;
+                    }
+                    ta.dispatchEvent(new Event('input', { bubbles: true }));
+                    ta.dispatchEvent(new Event('change', { bubbles: true }));
+                    try { if (typeof updateRTE === 'function') updateRTE(ta.id); } catch(e) {}
+                    return 'OK|textarea';
+                }
+                var ifr = document.getElementById('ed-0_ifr') || document.getElementById('ed-1_ifr');
+                if (ifr && ifr.contentDocument && ifr.contentDocument.body) {
+                    var body = ifr.contentDocument.body;
+                    body.innerHTML = body.innerHTML + '<br><br>' + text.replace(/\n/g, '<br>');
+                    return 'OK|iframe';
+                }
+                return 'NOT_FOUND';
+            })();"""
+        ) { result ->
+            if (continuation.isActive) continuation.resume(result?.contains("OK") == true)
+        }
+    }
+
+    /**
+     * Вставляет продолжение серии в нужные места первого поста:
+     * обновляет диапазон в синем заголовке (1-5 -> 1-6) и добавляет
+     * аннотацию новой книги в конец спойлера «Аннотация».
+     * Обложка и файл книги прикрепляются отдельно через блок «Файлы».
+     */
+    suspend fun insertContinuation(series: String, num: String, annotation: String, title: String = ""): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val escSeries = series.escapeJs()
+            val escNum = num.escapeJs()
+            val escAnnot = annotation.escapeJs()
+            val escTitle = title.escapeJs()
+            webView.evaluateJavascript(
+                """(function() {
+                    var series = '$escSeries';
+                    var num = '$escNum';
+                    var annot = '$escAnnot';
+                    var bookTitle = '$escTitle';
+                    var ta = document.querySelector('textarea[name="Post"]')
+                        || document.querySelector('textarea[name="post"]')
+                        || document.getElementById('ed-0')
+                        || document.getElementById('ed-1');
+                    if (!ta) {
+                        var tas = document.querySelectorAll('textarea');
+                        var best = null;
+                        for (var i = 0; i < tas.length; i++) {
+                            if (!best || tas[i].value.length > best.value.length) best = tas[i];
+                        }
+                        ta = best;
+                    }
+                    if (!ta) return 'NOT_FOUND';
+                    var text = ta.value;
+                    var numInt = parseInt(num, 10);
+                    if (!isNaN(numInt)) {
+                        text = text.replace(/(\[color=blue\][^\[]*?)(\d+)\s*-\s*(\d+)(\[\/color\])/i,
+                            function(m, a, s, e, c) { return numInt > parseInt(e, 10) ? a + s + '-' + numInt + c : m; });
+                    }
+                    // Серия одним пакетом: строка «Содержание: 1. ... 2. ...» — дописать книгу
+                    if (num && annot) {
+                        text = text.replace(/(Содержание:[^\n\[]*)/, function(m) {
+                            return m.indexOf(num + '.') !== -1 ? m : m.replace(/\s+$/, '') + ' ' + num + '. ' + series;
+                        });
+                    }
+                    if (annot && text.indexOf(annot.substring(0, 40)) === -1 && text.indexOf('Содержание:') === -1) {
+                        var head = series ? series + (num ? ' ' + num : '') : num;
+                        var block = '\n\n' + head + '\n' + annot + '\n';
+                        var m = text.match(/\[spoiler=Аннотаци[^\]]*\]/i);
+                        var done = false;
+                        if (m) {
+                            var start = m.index + m[0].length;
+                            var close = text.indexOf('[/spoiler]', start);
+                            if (close !== -1) {
+                                text = text.slice(0, close).replace(/\s+$/, '') + block + text.slice(close);
+                                done = true;
+                            }
+                        }
+                        if (!done) {
+                            var author = text.indexOf('[spoiler=Об авторе]');
+                            if (author !== -1) {
+                                text = text.slice(0, author) + '[spoiler=Аннотация:]' + block + '[/spoiler]\n' + text.slice(author);
+                            } else {
+                                text = text.replace(/\s+$/, '') + '\n\n[spoiler=Аннотация:]' + block + '[/spoiler]';
+                            }
+                        }
+                    }
+                    ta.value = text;
+                    ta.dispatchEvent(new Event('input', { bubbles: true }));
+                    ta.dispatchEvent(new Event('change', { bubbles: true }));
+                    try { if (typeof updateRTE === 'function') updateRTE(ta.id); } catch(e) {}
+                    return 'OK';
+                })();"""
+            ) { result ->
+                if (continuation.isActive) continuation.resume(result?.contains("OK") == true)
+            }
+        }
+
+    /** Нажимает кнопку «ЗАГРУЗИТЬ» в блоке файлов формы правки. */
+    suspend fun clickUploadButton(): Boolean = suspendCancellableCoroutine { continuation ->
+        webView.evaluateJavascript(
+            """(function() {
+                var els = document.querySelectorAll('button, input[type="submit"], input[type="button"], a');
+                for (var i = 0; i < els.length; i++) {
+                    var t = (els[i].innerText || els[i].value || '').trim().toUpperCase();
+                    if (t === 'ЗАГРУЗИТЬ') { els[i].click(); return 'OK'; }
+                }
+                return 'NOT_FOUND';
+            })();"""
+        ) { result ->
+            if (continuation.isActive) continuation.resume(result?.contains("OK") == true)
+        }
+    }
+
+    /**
+     * После загрузки файлов вставляет теги attachment: обложки — в конец
+     * спойлера «Обложка», файлы книг — в конец hide «Скачать:» (если он есть).
+     * ID вложений ищет в DOM списка файлов по именам файлов.
+     */
+    suspend fun insertAttachmentTags(coverNames: List<String>, bookNames: List<String>): Int =
+        suspendCancellableCoroutine { continuation ->
+            val coversJs = coverNames.joinToString(",") { "'" + it.escapeJs() + "'" }
+            val booksJs = bookNames.joinToString(",") { "'" + it.escapeJs() + "'" }
+            webView.evaluateJavascript(
+                """(function() {
+                    var coverNames = [$coversJs];
+                    var bookNames = [$booksJs];
+                    var ta = document.querySelector('textarea[name="Post"]')
+                        || document.querySelector('textarea[name="post"]');
+                    if (!ta) {
+                        var tas = document.querySelectorAll('textarea');
+                        var best = null;
+                        for (var i = 0; i < tas.length; i++) {
+                            if (!best || tas[i].value.length > best.value.length) best = tas[i];
+                        }
+                        ta = best;
+                    }
+                    if (!ta) return '0';
+                    function findId(name) {
+                        var els = document.querySelectorAll('a, button, span, div, li, td');
+                        var bestId = null;
+                        for (var i = 0; i < els.length; i++) {
+                            var el = els[i];
+                            if (!el.textContent || el.textContent.indexOf(name) === -1) continue;
+                            if (el.textContent.length > name.length + 120) continue;
+                            var html = el.outerHTML || '';
+                            var m = html.match(/attachment[^0-9]{0,20}(\d{5,})/i)
+                                || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{5,})/i)
+                                || html.match(/\b(\d{7,})\b/);
+                            if (m) { bestId = m[1]; break; }
+                        }
+                        return bestId;
+                    }
+                    var text = ta.value;
+                    var inserted = 0;
+                    coverNames.forEach(function(name) {
+                        var id = findId(name);
+                        if (!id || text.indexOf(id + ':') !== -1) return;
+                        var tag = '[attachment="' + id + ':' + name + '"]';
+                        var m = text.match(/\[spoiler=Обложка[^\]]*\]/i);
+                        if (!m) return;
+                        var close = text.indexOf('[/spoiler]', m.index + m[0].length);
+                        if (close === -1) return;
+                        text = text.slice(0, close).replace(/\s+$/, '') + '\n' + tag + text.slice(close);
+                        inserted++;
+                    });
+                    bookNames.forEach(function(name) {
+                        var id = findId(name);
+                        if (!id || text.indexOf(id + ':') !== -1) return;
+                        var tag = '[attachment="' + id + ':' + name + '"]';
+                        var hideIdx = text.toLowerCase().indexOf('скачать');
+                        if (hideIdx === -1) return;
+                        var close = text.indexOf('[/hide]', hideIdx);
+                        if (close === -1) return;
+                        text = text.slice(0, close).replace(/\s+$/, '') + ' ' + tag + text.slice(close);
+                        inserted++;
+                    });
+                    if (inserted > 0) {
+                        ta.value = text;
+                        ta.dispatchEvent(new Event('input', { bubbles: true }));
+                        ta.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    return String(inserted);
+                })();"""
+            ) { result ->
+                val n = result?.trim('"')?.toIntOrNull() ?: 0
+                if (continuation.isActive) continuation.resume(n)
+            }
+        }
 
     /** Helper: evaluate JS on main thread and return result via suspendCancellableCoroutine */
     private suspend fun evalJs(js: String): String? = suspendCancellableCoroutine { cont ->

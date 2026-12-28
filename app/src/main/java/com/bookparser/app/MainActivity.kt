@@ -71,6 +71,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingAnnouncementTopicId: String? = null
     private var pendingAnnouncementBb: String? = null
     private var announcementStage = 0
+    // Continuation: edit of the first post in the existing КХ series topic.
+    private var pendingEditTopicId: String? = null
+    private var pendingEditJson: String? = null
+    private var pendingEditStage: Int = 0
+    private var pendingEditCoverNames: List<String> = emptyList()
+    private var pendingEditBookNames: List<String> = emptyList()
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     
     // Staged book files — filled one-by-one via stageBookFile bridge calls
@@ -455,6 +461,15 @@ class MainActivity : AppCompatActivity() {
                             parserCallback("if(window.onAnnouncementFormResult) window.onAnnouncementFormResult(false, 'форма ответа не найдена');")
                         }
                     }
+                }
+
+                // Continuation: edit form of the first post loaded.
+                if (pendingEditJson != null && url != null && url.contains("do=edit_post")) {
+                    val json = pendingEditJson!!
+                    val stage = pendingEditStage
+                    pendingEditJson = null
+                    pendingEditStage = 0
+                    processEditPublication(json, stage)
                 }
 
                 // Handle publication trigger
@@ -1131,6 +1146,109 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /**
+         * Find the existing series topic in Книгохранилище (forum 218) by
+         * author surname + series. Returns [{id, title}] base64 JSON.
+         */
+        @android.webkit.JavascriptInterface
+        fun findStorageTopic(query: String) {
+            val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
+            val savedCookies = getSavedCookies() ?: ""
+            val allCookies = if (cmCookies.length >= savedCookies.length) cmCookies else savedCookies
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val encoded = java.net.URLEncoder.encode(query, "windows-1251")
+                    val url = "https://4pda.to/forum/index.php?act=search&source=all&result=topics&no_top=1&forums%5B%5D=218&query=" + encoded
+                    val request = okhttp3.Request.Builder().url(url)
+                        .header("User-Agent", MOBILE_UA)
+                        .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
+                        .build()
+                    val html = sharedHttpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) throw Exception("HTTP " + response.code)
+                        String(response.body?.bytes() ?: ByteArray(0), charset("windows-1251"))
+                    }
+                    val byId = linkedMapOf<String, String>()
+                    val anchorRe = Regex(
+                        """<a[^>]+href="[^"]*showtopic=(\d+)[^"]*"[^>]*>(.*?)</a>""",
+                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                    )
+                    for (m in anchorRe.findAll(html)) {
+                        val hrefPart = m.value.substringBefore(">")
+                        if (Regex("[&?](p|pid|act|view=findpost)=", RegexOption.IGNORE_CASE).containsMatchIn(hrefPart)) continue
+                        val id = m.groupValues[1]
+                        val title = m.groupValues[2]
+                            .replace(Regex("<[^>]+>"), "")
+                            .replace("&quot;", "\"")
+                            .replace("&amp;", "&")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&nbsp;", " ")
+                            .replace(Regex("&#(\d+);")) { r -> r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: "" }
+                            .replace(Regex("\s+"), " ")
+                            .trim()
+                        if (title.length < 4 || byId.containsKey(id)) continue
+                        if (title.lowercase().contains("новинки книгохранилища")) continue
+                        byId[id] = title
+                        if (byId.size >= 20) break
+                    }
+                    val arr = org.json.JSONArray()
+                    for ((id, title) in byId) arr.put(JSONObject().apply { put("id", id); put("title", title) })
+                    val b64 = android.util.Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                    runOnUiThread { parserCallback("if(window.onStorageTopics) window.onStorageTopics('$b64');") }
+                } catch (e: Exception) {
+                    AppLogger.e(TAG, "findStorageTopic failed: ${e.message}")
+                    val msg = (e.message ?: "ошибка сети").escapeJs()
+                    runOnUiThread { parserCallback("if(window.onStorageTopicsError) window.onStorageTopicsError('$msg');") }
+                }
+            }
+        }
+
+        /**
+         * Continuation: open the edit form of the first post of the existing
+         * КХ series topic. Files staged via stageBookFile and covers from the
+         * JSON are attached, the addition text is appended. Submit is manual.
+         */
+        @android.webkit.JavascriptInterface
+        fun editFirstPost(topicId: String, json: String) {
+            val cleanId = topicId.filter { it.isDigit() }
+            if (cleanId.isEmpty()) {
+                parserCallback("if(window.onEditFormResult) window.onEditFormResult(false, 'пустая тема');")
+                return
+            }
+            val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
+            val savedCookies = getSavedCookies() ?: ""
+            val allCookies = if (cmCookies.length >= savedCookies.length) cmCookies else savedCookies
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val topicUrl = "https://4pda.to/forum/index.php?showtopic=" + cleanId
+                    val request = okhttp3.Request.Builder().url(topicUrl)
+                        .header("User-Agent", MOBILE_UA)
+                        .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
+                        .build()
+                    val html = sharedHttpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) throw Exception("HTTP " + response.code)
+                        String(response.body?.bytes() ?: ByteArray(0), charset("windows-1251"))
+                    }
+                    val postId = Regex("do=edit_post[^\"']*?[&?]p=(\d+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                        ?: Regex("data-post=\"(\d+)\"", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                        ?: Regex("[&?]p=(\d+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                    if (postId.isNullOrEmpty()) throw Exception("первый пост темы не найден")
+                    pendingEditTopicId = cleanId
+                    pendingEditJson = json
+                    runOnUiThread {
+                        showForumWebView()
+                        webViewForum.loadUrl(
+                            "https://4pda.to/forum/index.php?act=post&do=edit_post&f=218&t=" + cleanId + "&p=" + postId + "&st=0"
+                        )
+                    }
+                } catch (e: Exception) {
+                    AppLogger.e(TAG, "editFirstPost failed: ${e.message}")
+                    val msg = (e.message ?: "ошибка").escapeJs()
+                    runOnUiThread { parserCallback("if(window.onEditFormResult) window.onEditFormResult(false, '$msg');") }
+                }
+            }
+        }
+
         @android.webkit.JavascriptInterface
         fun parseForumPost(url: String) {
             // Capture cookies on the main thread — CookieManager may not work from IO
@@ -1590,6 +1708,162 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    }
+
+    private fun processEditPublication(json: String, stage: Int = 0) {
+        lifecycleScope.launch {
+            try {
+                delay(1200)
+                val pageText = withContext(Dispatchers.Main) {
+                    suspendCancellableCoroutine<String?> { cont ->
+                        webViewForum.evaluateJavascript("document.body ? document.body.innerText.substring(0, 2000) : ''") { r -> cont.resume(r) }
+                    }
+                } ?: ""
+                if (pageText.contains("запрещено редактировать") || pageText.contains("нет прав для использования")) {
+                    withContext(Dispatchers.Main) {
+                        parserCallback("if(window.onEditFormResult) window.onEditFormResult(false, 'первый пост темы чужой — править его нельзя, нужен модератор раздела или ответ в тему');")
+                    }
+                    return@launch
+                }
+                val data = JSONObject(json)
+                val webDomAutomation = WebDomAutomation(webViewForum)
+                if (stage == 1) {
+                    // Файлы загружены, форма перезагрузилась: вставляем текст и теги.
+                    var appended1 = false
+                    val booksArr1 = data.optJSONArray("books")
+                    if (booksArr1 != null) {
+                        for (i in 0 until booksArr1.length()) {
+                            val b = booksArr1.getJSONObject(i)
+                            val ok = withContext(Dispatchers.Main) {
+                                webDomAutomation.insertContinuation(
+                                    b.optString("series"), b.optString("num"),
+                                    b.optString("annotation"), b.optString("title")
+                                )
+                            }
+                            if (ok) appended1 = true
+                        }
+                    }
+                    val tags = withContext(Dispatchers.Main) {
+                        webDomAutomation.insertAttachmentTags(pendingEditCoverNames, pendingEditBookNames)
+                    }
+                    pendingEditCoverNames = emptyList()
+                    pendingEditBookNames = emptyList()
+                    withContext(Dispatchers.Main) {
+                        val msg = buildString {
+                            append("Файлы загружены. ")
+                            if (appended1) append("Номер и аннотация вставлены. ")
+                            if (tags > 0) append("Тегов вложений вставлено: $tags. ")
+                            else append("Теги вложений не нашлись — вставьте обложку и файл кнопкой «+» в списке файлов. ")
+                            append("Проверьте и нажмите «Отредактировать», затем вернитесь — анонс уже подготовлен.")
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        parserCallback("if(window.onEditFormResult) window.onEditFormResult(true, '');")
+                    }
+                    return@launch
+                }
+                var attached = 0
+                val coverNames = mutableListOf<String>()
+                val bookNames = mutableListOf<String>()
+                val coverFiles = data.optJSONArray("coverFiles")
+                if (coverFiles != null) {
+                    for (i in 0 until coverFiles.length()) {
+                        val fileObj = coverFiles.getJSONObject(i)
+                        val b64 = fileObj.optString("data")
+                        val name = fileObj.optString("name")
+                        val mime = fileObj.optString("mime", "image/jpeg")
+                        if (b64.isNotEmpty()) {
+                            val ok = withContext(Dispatchers.Main) {
+                                webDomAutomation.attachFileToDomInput(b64, name, mime, inputIndex = 0, dispatchChange = i == coverFiles.length() - 1)
+                            }
+                            if (ok) { attached++; if (name.isNotEmpty()) coverNames.add(name) }
+                            delay(800)
+                        }
+                    }
+                }
+                val stagedFiles: List<Triple<String, String, String>>
+                synchronized(stagedBookFiles) {
+                    stagedFiles = stagedBookFiles.toList()
+                    stagedBookFiles.clear()
+                }
+                for ((idx, triple) in stagedFiles.withIndex()) {
+                    val (name, b64, mime) = triple
+                    var ok = withContext(Dispatchers.Main) {
+                        webDomAutomation.attachFileToDomInput(b64, name, mime, inputIndex = 1, dispatchChange = idx == stagedFiles.lastIndex)
+                    }
+                    if (!ok) {
+                        ok = withContext(Dispatchers.Main) {
+                            webDomAutomation.attachFileToDomInput(b64, name, mime, inputIndex = 0, dispatchChange = idx == stagedFiles.lastIndex)
+                        }
+                    }
+                    if (ok) { attached++; bookNames.add(name) }
+                    delay(1000)
+                }
+                if (attached > 0) {
+                    val clicked = withContext(Dispatchers.Main) { webDomAutomation.clickUploadButton() }
+                    if (clicked) {
+                        pendingEditCoverNames = coverNames
+                        pendingEditBookNames = bookNames
+                        pendingEditJson = json
+                        pendingEditStage = 1
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Загружаю обложку и файл книги на форум…",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        // Если форма не перезагрузится сама, применим вставки через 30 секунд.
+                        lifecycleScope.launch {
+                            delay(30000)
+                            if (pendingEditStage == 1 && pendingEditJson == json) {
+                                pendingEditJson = null
+                                pendingEditStage = 0
+                                processEditPublication(json, 1)
+                            }
+                        }
+                        return@launch
+                    }
+                }
+                var appended = false
+                val booksArr = data.optJSONArray("books")
+                if (booksArr != null && booksArr.length() > 0) {
+                    for (i in 0 until booksArr.length()) {
+                        val b = booksArr.getJSONObject(i)
+                        val ok = withContext(Dispatchers.Main) {
+                            webDomAutomation.insertContinuation(
+                                b.optString("series"),
+                                b.optString("num"),
+                                b.optString("annotation"),
+                                b.optString("title")
+                            )
+                        }
+                        if (ok) appended = true
+                    }
+                } else {
+                    val addition = data.optString("addition")
+                    if (addition.isNotEmpty()) {
+                        appended = withContext(Dispatchers.Main) { webDomAutomation.appendBbCode(addition) }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    val msg = buildString {
+                        append("Форма правки первого поста открыта. ")
+                        if (attached > 0) append("Прикреплено файлов: $attached. ")
+                        else append("Файлы не прикрепились — прикрепите вручную. ")
+                        if (appended) append("Номер и аннотация вставлены в пост. ")
+                        append("Нажмите «ЗАГРУЗИТЬ» для файлов, проверьте и нажмите «Отредактировать», затем вернитесь — анонс уже подготовлен.")
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    parserCallback("if(window.onEditFormResult) window.onEditFormResult(true, '');")
+                }
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "processEditPublication failed: ${e.message}")
+                val msg = (e.message ?: "ошибка").escapeJs()
+                withContext(Dispatchers.Main) {
+                    parserCallback("if(window.onEditFormResult) window.onEditFormResult(false, '$msg');")
+                }
+            }
+        }
     }
 
     private fun processPendingPublication(json: String) {

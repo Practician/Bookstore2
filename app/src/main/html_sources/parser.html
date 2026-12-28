@@ -933,6 +933,18 @@
                 </div>
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
                 <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
+                <div style="margin-top:10px;">
+                    <div style="opacity:.85; margin-bottom:6px;">Продолжение серии: программа найдёт тему серии в Книгохранилище по фамилии и серии, откроет правку первого поста с файлом и обложкой, затем анонс соберётся с пометкой «Продолжение серии».</div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <input id="annStorageUrl" type="url" placeholder="Ссылка на тему серии в Книгохранилище" style="flex:1; min-width:220px; padding:10px; border-radius:8px;">
+                        <button class="btn btn-info" onclick="findStorageTopic()">🔍 Найти тему серии в КХ</button>
+                    </div>
+                    <select id="annStorageCandidates" onchange="onStorageCandidateChange()" style="display:none; width:100%; margin-top:8px; padding:10px; border-radius:8px;"></select>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                        <button class="btn btn-success" style="flex:1; min-width:200px;" onclick="editContinuation()">✏️ Править первый пост в КХ</button>
+                        <button class="btn btn-info" style="flex:1; min-width:180px;" onclick="announceContinuation()">📣 Анонс продолжения</button>
+                    </div>
+                </div>
                 <div id="annPending" style="display:none; margin-top:10px; padding:10px; border:1px solid #f39c12; border-radius:8px;">
                     <div id="annPendingText" style="margin-bottom:8px;"></div>
                     <label id="annDupRow" style="display:none; align-items:center; gap:8px; margin:8px 0;">
@@ -1974,6 +1986,8 @@
             renderAnnouncePending();
             const annPreview = document.getElementById('annPreview');
             if (annPreview) annPreview.value = '';
+            const annUrl = document.getElementById('annStorageUrl');
+            if (annUrl) annUrl.value = '';
             const annInfo = document.getElementById('annSuggestInfo');
             if (annInfo) annInfo.textContent = 'Загрузите книгу — тема анонса подберётся по жанрам.';
             status('✨ Данные очищены', 'inf');
@@ -2670,6 +2684,11 @@ const GENRE_PARENTS = {
             const text = selected.map(b => [b.title, b.series, b.annotation].filter(Boolean).join(' ')).join(' ');
             const choices = annStoreJson('ann_series_choice', {});
             const rememberedId = annManualTopicId || choices[annSeriesKey(selected)] || '';
+            const urlInput = document.getElementById('annStorageUrl');
+            if (urlInput && !urlInput.value.trim()) {
+                const links = annStoreJson('ann_series_storage', {});
+                if (links[annSeriesKey(selected)]) urlInput.value = links[annSeriesKey(selected)];
+            }
             const suggestion = suggestAnnouncementTopic(annCatalog, genres, text, rememberedId);
             if (suggestion) {
                 renderAnnounceCatalog(suggestion.topic.id);
@@ -2768,10 +2787,14 @@ const GENRE_PARENTS = {
             };
         }
 
-        function annIsDuplicate(storageTopicId, destTopicId) {
+        function annBookKey(bookList) {
+            return (bookList || []).map(b => [b.author, b.series, b.seriesNum, b.title].filter(Boolean).join('|')).join(';').toLowerCase();
+        }
+        function annIsDuplicate(storageTopicId, destTopicId, bookKey) {
             const history = annStoreJson('ann_history', []);
             return history.some(h => String(h.storageTopicId) === String(storageTopicId)
-                && String(h.topicId) === String(destTopicId));
+                && String(h.topicId) === String(destTopicId)
+                && (!bookKey || !h.bookKey || h.bookKey === bookKey));
         }
 
         function annSavePending() {
@@ -2783,8 +2806,9 @@ const GENRE_PARENTS = {
             if (!box) return;
             if (!annPending) { box.style.display = 'none'; return; }
             box.style.display = 'block';
-            document.getElementById('annPendingText').textContent =
-                'Книга опубликована. Анонс в тему «' + annPending.topicTitle + '» готов — проверьте текст выше и откройте форму. Отправку нажимаете вы сами.';
+            document.getElementById('annPendingText').textContent = annPending.continuation
+                ? 'Анонс продолжения в тему «' + annPending.topicTitle + '» готов — проверьте текст выше и откройте форму. Отправку нажимаете вы сами.'
+                : 'Книга опубликована. Анонс в тему «' + annPending.topicTitle + '» готов — проверьте текст выше и откройте форму. Отправку нажимаете вы сами.';
             const dupRow = document.getElementById('annDupRow');
             dupRow.style.display = annPending.duplicate ? 'flex' : 'none';
             if (!annPending.duplicate) document.getElementById('annDupOverride').checked = false;
@@ -2814,6 +2838,7 @@ const GENRE_PARENTS = {
             if (!annPending) return;
             const history = annStoreJson('ann_history', []);
             history.push({
+                bookKey: annPending.bookKey || '',
                 storageTopicId: String(annPending.storageTopicId),
                 topicId: String(annPending.topicId),
                 topicTitle: annPending.topicTitle,
@@ -2843,6 +2868,166 @@ const GENRE_PARENTS = {
                     AndroidBridge.copyToClipboard(annPending.bb);
                 }
                 status('⚠️ Не удалось вставить анонс в форму (' + (msg || 'форма не найдена') + '). Анонс скопирован в буфер обмена, тема открыта — вставьте вручную. Кнопка «Открыть форму анонса» повторит попытку.', 'warn');
+            }
+        };
+
+        function announceContinuation() {
+            const selected = annSelectedBooks();
+            if (!selected.length) { status('❌ Сначала загрузите книгу продолжения', 'err'); return; }
+            const urlInput = document.getElementById('annStorageUrl');
+            const url = urlInput ? urlInput.value.trim() : '';
+            const m = url.match(/showtopic=(\d+)/);
+            if (!m) { status('❌ Вставьте ссылку на существующую тему серии в Книгохранилище (с showtopic=…)', 'err'); return; }
+            const topic = annCurrentTopic();
+            if (!topic || !topic.id) { status('❌ Тема анонса в «Беседах» не выбрана', 'err'); return; }
+            const preview = document.getElementById('annPreview');
+            let bb = (annPreviewEdited && preview && preview.value.trim())
+                ? preview.value
+                : (document.getElementById('bbArea').value || '');
+            if (!bb.trim()) { status('❌ Нет текста анонса — загрузите книгу', 'err'); return; }
+            bb = bb.split('"ссылка на Книгохранилище"').join('"' + url + '"');
+            bb = bb.split('ссылка на Книгохранилище').join(url);
+            if (!/Продолжение серии/.test(bb)) bb = '[B]Продолжение серии[/B]\n' + bb;
+            const seriesKey = annSeriesKey(selected);
+            const links = annStoreJson('ann_series_storage', {});
+            links[seriesKey] = url;
+            annStoreSet('ann_series_storage', JSON.stringify(links));
+            const bookKey = annBookKey(selected);
+            annPending = {
+                storageTopicId: m[1],
+                storageUrl: url,
+                bb,
+                topicId: String(topic.id),
+                topicTitle: topic.title || '',
+                seriesKey,
+                bookKey,
+                continuation: true,
+                duplicate: annIsDuplicate(m[1], topic.id, bookKey),
+                createdAt: Date.now()
+            };
+            annPreviewEdited = false;
+            annSavePending();
+            renderAnnouncePending();
+            const card = document.getElementById('announceCard');
+            if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            status('📣 Анонс продолжения готов в тему «' + topic.title + '». Проверьте текст и откройте форму.', 'inf');
+        }
+
+        let annSearchFallback = '';
+        let annSearchSeries = '';
+        function findStorageTopic() {
+            const selected = annSelectedBooks();
+            if (!selected.length) { status('❌ Сначала загрузите книгу продолжения', 'err'); return; }
+            const b = selected[0];
+            const surname = (b.author || '').split(/[\s,]+/)[0] || '';
+            const series = (b.series || b.title || '').replace(/\d+/g, '').trim();
+            const query = (surname + ' ' + series).trim();
+            if (!query) { status('❌ Нет автора и серии для поиска', 'err'); return; }
+            annSearchFallback = series && surname ? series : '';
+            annSearchSeries = series;
+            status('🔍 Ищу тему серии в Книгохранилище: ' + query + '…', 'inf');
+            if (window.AndroidBridge && AndroidBridge.findStorageTopic) {
+                AndroidBridge.findStorageTopic(query);
+            } else {
+                status('❌ Поиск темы доступен только в приложении Android', 'warn');
+            }
+        }
+
+        window.onStorageTopics = function (b64) {
+            let list = [];
+            try { list = JSON.parse(decodeURIComponent(escape(atob(b64)))); } catch (e) {}
+            const sel = document.getElementById('annStorageCandidates');
+            if (!list.length && annSearchFallback) {
+                const q = annSearchFallback;
+                annSearchFallback = '';
+                status('🔍 По фамилии и серии не нашлось, ищу только по серии: ' + q + '…', 'inf');
+                if (window.AndroidBridge && AndroidBridge.findStorageTopic) AndroidBridge.findStorageTopic(q);
+                return;
+            }
+            // Сначала темы, где в названии есть слова серии.
+            if (annSearchSeries) {
+                const words = annSearchSeries.toLowerCase().split(/\s+/).filter(w => w.length > 2);
+                list.sort((a, b) => {
+                    const score = t => words.filter(w => t.title.toLowerCase().includes(w)).length;
+                    return score(b) - score(a);
+                });
+            }
+            if (!list.length) {
+                if (sel) sel.style.display = 'none';
+                status('⚠️ Тема серии в Книгохранилище не найдена. Вставьте ссылку вручную.', 'warn');
+                return;
+            }
+            sel.innerHTML = '';
+            list.forEach(t => {
+                const opt = document.createElement('option');
+                opt.value = String(t.id);
+                opt.textContent = t.title;
+                sel.appendChild(opt);
+            });
+            sel.style.display = 'block';
+            onStorageCandidateChange();
+            status('✅ Найдено тем в Книгохранилище: ' + list.length + '. Проверьте выбранную.', 'ok');
+        };
+
+        window.onStorageTopicsError = function (msg) {
+            status('❌ Не удалось найти тему серии: ' + msg, 'err');
+        };
+
+        function onStorageCandidateChange() {
+            const sel = document.getElementById('annStorageCandidates');
+            const input = document.getElementById('annStorageUrl');
+            if (sel && input && sel.value) {
+                input.value = 'https://4pda.to/forum/index.php?showtopic=' + sel.value;
+            }
+        }
+
+        async function editContinuation() {
+            const selected = annSelectedBooks();
+            if (!selected.length) { status('❌ Сначала загрузите книгу продолжения', 'err'); return; }
+            const urlInput = document.getElementById('annStorageUrl');
+            const url = urlInput ? urlInput.value.trim() : '';
+            const m = url.match(/showtopic=(\d+)/);
+            if (!m) { status('❌ Сначала найдите тему серии в КХ или вставьте ссылку на неё', 'err'); return; }
+            if (!authState.loggedIn) { status('❌ Сначала войдите на 4PDA', 'err'); openLoginPage(); return; }
+            // Анонс готовим заранее: после правки поста останется нажать форму анонса.
+            announceContinuation();
+            const coverFiles = [];
+            const usedCoverNums = new Set();
+            selected.forEach(b => {
+                if (b.cover && b.cover.data) {
+                    coverFiles.push({ data: b.cover.data, mime: b.cover.mime || 'image/jpeg', name: makeNumericCoverFilename(b, usedCoverNums) });
+                }
+            });
+            for (const b of selected) {
+                try {
+                    const files = await prepareBookDownloads(b, 'fb2');
+                    for (const file of files) {
+                        if (window.AndroidBridge && AndroidBridge.stageBookFile) {
+                            AndroidBridge.stageBookFile(file.name, file.base64, 'application/zip');
+                            await new Promise(r => setTimeout(r, 500));
+                        }
+                    }
+                } catch (err) { console.error('Ошибка упаковки книги:', err); }
+            }
+            const books = selected.map(b => ({
+                series: b.series || b.title || '',
+                num: b.seriesNum ? String(b.seriesNum) : '',
+                annotation: (b.annotation || '').trim(),
+                title: b.title || ''
+            }));
+            status('✏️ Открываю правку первого поста темы серии…', 'inf');
+            if (window.AndroidBridge && AndroidBridge.editFirstPost) {
+                AndroidBridge.editFirstPost(m[1], JSON.stringify({ books, coverFiles }));
+            } else {
+                status('❌ Правка поста доступна только в приложении Android', 'warn');
+            }
+        }
+
+        window.onEditFormResult = function (ok, msg) {
+            if (ok) {
+                status('✏️ Форма правки открыта: обложка и файл прикреплены, номер и аннотация вставлены. Нажмите «ЗАГРУЗИТЬ», проверьте, нажмите «Отредактировать», затем вернитесь — анонс уже подготовлен ниже.', 'ok');
+            } else {
+                status('❌ Не удалось открыть правку первого поста: ' + (msg || 'ошибка') + '. Анонс продолжения всё равно подготовлен.', 'err');
             }
         };
 
@@ -2906,14 +3091,19 @@ const GENRE_PARENTS = {
                 status('⚠️ Тема анонса не выбрана — анонс не подготовлен.', 'warn');
                 return;
             }
+            const pubSeriesKey = snap ? snap.seriesKey : annSeriesKey(annSelectedBooks());
+            const pubLinks = annStoreJson('ann_series_storage', {});
+            pubLinks[pubSeriesKey] = cleanUrl;
+            annStoreSet('ann_series_storage', JSON.stringify(pubLinks));
             annPending = {
+                bookKey: annBookKey(annSelectedBooks()),
                 storageTopicId,
                 storageUrl: cleanUrl,
                 bb: annBb,
                 topicId: String(topic.id),
                 topicTitle: topic.title || '',
                 seriesKey: snap ? snap.seriesKey : annSeriesKey(annSelectedBooks()),
-                duplicate: annIsDuplicate(storageTopicId, topic.id),
+                duplicate: annIsDuplicate(storageTopicId, topic.id, annBookKey(annSelectedBooks())),
                 createdAt: Date.now()
             };
             annPreviewEdited = false;
@@ -3094,7 +3284,7 @@ const GENRE_PARENTS = {
             if (!query && currentBook) {
                 const author = currentBook.author || '';
                 const surname = author.split(/[\s,]+/)[0] || '';
-                let titleActual = currentBook.title || '';
+                let titleActual = currentBook.series || currentBook.title || '';
                 titleActual = titleActual.replace(/(Часть|Ч\.|Книга|Кн\.|Том|Т\.|Кн|Ч|Т)\s*\d+.*$/gi, '');
                 titleActual = titleActual.replace(/\d+/g, '');
                 titleActual = titleActual.replace(/[:.,\-—\s]+$/, '').trim();
