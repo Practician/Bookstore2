@@ -934,7 +934,7 @@
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
                 <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
                 <div style="margin-top:10px;">
-                    <div style="opacity:.85; margin-bottom:6px;">Продолжение серии: программа найдёт тему серии в Книгохранилище по фамилии и серии, откроет правку первого поста с файлом и обложкой, затем анонс соберётся с пометкой «Продолжение серии».</div>
+                    <div style="opacity:.85; margin-bottom:6px;">Продолжение серии: программа найдёт тему серии в Книгохранилище по фамилии и серии, откроет правку первого поста с файлом и обложкой, затем соберётся анонс.</div>
                     <div style="display:flex; gap:8px; flex-wrap:wrap;">
                         <input id="annStorageUrl" type="url" placeholder="Ссылка на тему серии в Книгохранилище" style="flex:1; min-width:220px; padding:10px; border-radius:8px;">
                         <button class="btn btn-info" onclick="findStorageTopic()">🔍 Найти тему серии в КХ</button>
@@ -2887,7 +2887,6 @@ const GENRE_PARENTS = {
             if (!bb.trim()) { status('❌ Нет текста анонса — загрузите книгу', 'err'); return; }
             bb = bb.split('"ссылка на Книгохранилище"').join('"' + url + '"');
             bb = bb.split('ссылка на Книгохранилище').join(url);
-            if (!/Продолжение серии/.test(bb)) bb = '[B]Продолжение серии[/B]\n' + bb;
             const seriesKey = annSeriesKey(selected);
             const links = annStoreJson('ann_series_storage', {});
             links[seriesKey] = url;
