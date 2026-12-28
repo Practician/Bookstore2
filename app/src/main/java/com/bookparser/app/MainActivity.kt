@@ -1096,7 +1096,7 @@ class MainActivity : AppCompatActivity() {
                                 .replace("&lt;", "<")
                                 .replace("&gt;", ">")
                                 .replace("&nbsp;", " ")
-                                .replace(Regex("&#(\d+);")) { r ->
+                                .replace(Regex("&#(\\d+);")) { r ->
                                     r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
                                 }
                                 .replace(Regex("\\s+"), " ")
