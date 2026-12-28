@@ -420,7 +420,7 @@ class WebDomAutomation(private val webView: WebView) {
                             if (!el.textContent || el.textContent.indexOf(names[n]) === -1) continue;
                             if (el.textContent.length > names[n].length + 120) continue;
                             var html = el.outerHTML || '';
-                            if (/attachment[^0-9]{0,20}\d{5,}/i.test(html) || /\b\d{7,}\b/.test(html)) { found = true; break; }
+                            if (/\/dl\/post\/\d+\//.test(html) || /attachment[^0-9]{0,20}\d{8,}/i.test(html)) { found = true; break; }
                         }
                         if (!found) return 'NO';
                     }
@@ -460,25 +460,46 @@ class WebDomAutomation(private val webView: WebView) {
                     var fis = document.querySelectorAll('input[type="file"]');
                     for (var fi = 0; fi < fis.length; fi++) { try { fis[fi].value = ''; } catch(e) {} }
                     function findId(name) {
+                        // Сначала ссылки на скачивание: /dl/post/<id>/<имя>
+                        var links = document.querySelectorAll('a[href*="/dl/post/"]');
+                        var best = null;
+                        for (var i = 0; i < links.length; i++) {
+                            var href = links[i].getAttribute('href') || '';
+                            var dm = href.match(/\/dl\/post\/(\d+)\//);
+                            if (!dm) continue;
+                            if (href.indexOf(name) !== -1 || (links[i].textContent || '').indexOf(name) !== -1) {
+                                if (!best || parseInt(dm[1], 10) > parseInt(best, 10)) best = dm[1];
+                            }
+                        }
+                        if (best) return best;
                         var els = document.querySelectorAll('a, button, span, div, li, td');
-                        var bestId = null;
                         for (var i = 0; i < els.length; i++) {
                             var el = els[i];
                             if (!el.textContent || el.textContent.indexOf(name) === -1) continue;
                             if (el.textContent.length > name.length + 120) continue;
                             var html = el.outerHTML || '';
-                            var m = html.match(/attachment[^0-9]{0,20}(\d{5,})/i)
-                                || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{5,})/i)
-                                || html.match(/\b(\d{7,})\b/);
-                            if (m) { bestId = m[1]; break; }
+                            var m = html.match(/\/dl\/post\/(\d+)\//)
+                                || html.match(/attachment[^0-9]{0,20}(\d{8,})/i)
+                                || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{8,})/i);
+                            if (m) return m[1];
                         }
-                        return bestId;
+                        return null;
                     }
                     var text = ta.value;
                     var inserted = 0;
+                    function fixExisting(name, id) {
+                        var re = new RegExp('\\[attachment="?\\d+:' + name.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '"?\\]', 'g');
+                        if (re.test(text)) {
+                            text = text.replace(re, '[attachment="' + id + ':' + name + '"]');
+                            inserted++;
+                            return true;
+                        }
+                        return false;
+                    }
                     coverNames.forEach(function(name) {
                         var id = findId(name);
-                        if (!id || text.indexOf(id + ':') !== -1) return;
+                        if (!id) return;
+                        if (fixExisting(name, id)) return;
                         var tag = '[attachment="' + id + ':' + name + '"]';
                         var m = text.match(/\[spoiler=Обложка[^\]]*\]/i);
                         if (!m) return;
@@ -489,7 +510,8 @@ class WebDomAutomation(private val webView: WebView) {
                     });
                     bookNames.forEach(function(name) {
                         var id = findId(name);
-                        if (!id || text.indexOf(id + ':') !== -1) return;
+                        if (!id) return;
+                        if (fixExisting(name, id)) return;
                         var tag = '[attachment="' + id + ':' + name + '"]';
                         var hideIdx = text.toLowerCase().indexOf('скачать');
                         if (hideIdx === -1) return;
