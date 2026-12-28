@@ -300,8 +300,31 @@ class WebDomAutomation(private val webView: WebView) {
                     var text = ta.value;
                     var numInt = parseInt(num, 10);
                     if (!isNaN(numInt)) {
+                        var rangeDone = false;
                         text = text.replace(/(\[color=blue\][^\[]*?)(\d+)\s*-\s*(\d+)(\[\/color\])/i,
-                            function(m, a, s, e, c) { return numInt > parseInt(e, 10) ? a + s + '-' + numInt + c : m; });
+                            function(m, a, s, e, c) { rangeDone = true; return numInt > parseInt(e, 10) ? a + s + '-' + numInt + c : m; });
+                        // Диапазона ещё нет («Дуэлянт» + 2 книга) — добавить «1-2»
+                        if (!rangeDone && numInt > 1) {
+                            text = text.replace(/(\[color=blue\](?:\[b\])?)([^\[\n]+?)((?:\[\/b\])?\[\/color\])/i,
+                                function(m, a, t, c) {
+                                    if (/скачать/i.test(t)) return m;
+                                    return a + t.replace(/\s+$/, '') + ' 1-' + numInt + c;
+                                });
+                        }
+                        // Название темы, если поле есть в форме правки
+                        var titleInputs = document.querySelectorAll('input[type="text"]');
+                        for (var ti = 0; ti < titleInputs.length; ti++) {
+                            var inp = titleInputs[ti];
+                            var nm = (inp.name || '') + ' ' + (inp.id || '');
+                            if (!/title|topic/i.test(nm)) continue;
+                            if (/\d+\s*-\s*\d+/.test(inp.value)) {
+                                inp.value = inp.value.replace(/(\d+)\s*-\s*(\d+)/, function(m, s, e) {
+                                    return numInt > parseInt(e, 10) ? s + '-' + numInt : m;
+                                });
+                            } else if (numInt > 1 && inp.value.trim()) {
+                                inp.value = inp.value.replace(/\s+$/, '') + ' 1-' + numInt;
+                            }
+                        }
                     }
                     // Перечень книг под заголовком: «1-3. Осада», «4. ...» — дописать книгу
                     if (num && bookTitle && !isNaN(numInt)) {
