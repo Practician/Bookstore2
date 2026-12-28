@@ -303,6 +303,24 @@ class WebDomAutomation(private val webView: WebView) {
                         text = text.replace(/(\[color=blue\][^\[]*?)(\d+)\s*-\s*(\d+)(\[\/color\])/i,
                             function(m, a, s, e, c) { return numInt > parseInt(e, 10) ? a + s + '-' + numInt + c : m; });
                     }
+                    // Перечень книг под заголовком: «1-3. Осада», «4. ...» — дописать книгу
+                    if (num && bookTitle && !isNaN(numInt)) {
+                        var lines = text.split('\n');
+                        var lastIdx = -1;
+                        var already = false;
+                        for (var li = 0; li < lines.length; li++) {
+                            if (/\[spoiler=Обложка/i.test(lines[li])) break;
+                            var lm = lines[li].match(/^\s*(\d+)(?:\s*-\s*(\d+))?\.\s+(.+)$/);
+                            if (lm) {
+                                lastIdx = li;
+                                if (parseInt(lm[2] || lm[1], 10) >= numInt) already = true;
+                            }
+                        }
+                        if (lastIdx !== -1 && !already) {
+                            lines.splice(lastIdx + 1, 0, num + '. ' + bookTitle);
+                            text = lines.join('\n');
+                        }
+                    }
                     // Серия одним пакетом: строка «Содержание: 1. ... 2. ...» — дописать книгу
                     if (num && annot) {
                         text = text.replace(/(Содержание:[^\n\[]*)/, function(m) {
