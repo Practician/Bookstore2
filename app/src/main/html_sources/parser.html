@@ -932,7 +932,7 @@
                     <button class="btn btn-info" onclick="refreshAnnounceCatalog()">🔄 Темы раздела</button>
                 </div>
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
-                <textarea id="annPreview" class="bb-box" readonly placeholder="Предпросмотр анонса появится после загрузки книги…"></textarea>
+                <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
                 <div id="annPending" style="display:none; margin-top:10px; padding:10px; border:1px solid #f39c12; border-radius:8px;">
                     <div id="annPendingText" style="margin-bottom:8px;"></div>
                     <label id="annDupRow" style="display:none; align-items:center; gap:8px; margin:8px 0;">
@@ -2600,6 +2600,7 @@ const GENRE_PARENTS = {
         let annCatalog = ANN_KNOWN_TOPICS.slice();
         let annSnapshot = null;
         let annPending = null;
+        let annPreviewEdited = false;
         let annManualTopicId = '';
 
         function annStoreGet(key, def) {
@@ -2651,7 +2652,7 @@ const GENRE_PARENTS = {
             const info = document.getElementById('annSuggestInfo');
             const preview = document.getElementById('annPreview');
             if (!info || !preview) return;
-            preview.value = document.getElementById('bbArea').value || '';
+            if (!annPreviewEdited && !annPending) preview.value = document.getElementById('bbArea').value || '';
             const selected = annSelectedBooks();
             if (!selected.length) { info.textContent = 'Загрузите книгу — тема анонса подберётся по жанрам.'; return; }
             const genres = annBookGenres(selected);
@@ -2731,7 +2732,18 @@ const GENRE_PARENTS = {
             status('❌ Не удалось обновить темы раздела: ' + msg, 'err');
         };
 
+        function onAnnouncePreviewEdit() {
+            annPreviewEdited = true;
+            const preview = document.getElementById('annPreview');
+            if (annPending && preview) {
+                annPending.bb = preview.value;
+                annSavePending();
+            }
+        }
+
         function snapshotAnnouncement(bb) {
+            const preview = document.getElementById('annPreview');
+            if (annPreviewEdited && preview && preview.value.trim()) bb = preview.value;
             const enabledEl = document.getElementById('annEnabled');
             if (!enabledEl || !enabledEl.checked) { annSnapshot = null; return; }
             const topic = annCurrentTopic();
@@ -2766,7 +2778,7 @@ const GENRE_PARENTS = {
             dupRow.style.display = annPending.duplicate ? 'flex' : 'none';
             if (!annPending.duplicate) document.getElementById('annDupOverride').checked = false;
             const preview = document.getElementById('annPreview');
-            if (preview) preview.value = annPending.bb || '';
+            if (preview && !annPreviewEdited) preview.value = annPending.bb || '';
             renderAnnounceCatalog(annPending.topicId);
         }
 
@@ -2776,6 +2788,8 @@ const GENRE_PARENTS = {
                 status('⚠️ Эта книга уже анонсировалась в выбранную тему. Отметьте подтверждение, если нужен повтор.', 'warn');
                 return;
             }
+            const preview = document.getElementById('annPreview');
+            if (preview && preview.value.trim()) { annPending.bb = preview.value; annSavePending(); }
             if (window.AndroidBridge && AndroidBridge.openAnnouncement) {
                 AndroidBridge.openAnnouncement(String(annPending.topicId), annPending.bb);
                 status('📣 Открываю форму анонса в теме «' + annPending.topicTitle + '». Проверьте текст и нажмите отправку.', 'inf');
@@ -2796,6 +2810,7 @@ const GENRE_PARENTS = {
             });
             annStoreSet('ann_history', JSON.stringify(history.slice(-500)));
             annPending = null;
+            annPreviewEdited = false;
             annSavePending();
             renderAnnouncePending();
             status('✅ Анонс отмечен как отправленный.', 'ok');
@@ -2803,6 +2818,7 @@ const GENRE_PARENTS = {
 
         function skipAnnouncement() {
             annPending = null;
+            annPreviewEdited = false;
             annSavePending();
             renderAnnouncePending();
             status('Анонс пропущен. Книга в Книгохранилище уже опубликована.', 'inf');
@@ -2889,6 +2905,7 @@ const GENRE_PARENTS = {
                 duplicate: annIsDuplicate(storageTopicId, topic.id),
                 createdAt: Date.now()
             };
+            annPreviewEdited = false;
             annSavePending();
             renderAnnouncePending();
             const card = document.getElementById('announceCard');
