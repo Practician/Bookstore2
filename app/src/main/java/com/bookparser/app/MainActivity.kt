@@ -1799,6 +1799,18 @@ class MainActivity : AppCompatActivity() {
                     delay(1000)
                 }
                 if (attached > 0) {
+                    // Форум может сам загрузить файлы по событию change; тогда
+                    // повторный клик «ЗАГРУЗИТЬ» создаёт вторую копию вложения.
+                    delay(4000)
+                    val already = withContext(Dispatchers.Main) {
+                        webDomAutomation.filesAlreadyUploaded(coverNames + bookNames)
+                    }
+                    if (already) {
+                        pendingEditCoverNames = coverNames
+                        pendingEditBookNames = bookNames
+                        processEditPublication(json, 1)
+                        return@launch
+                    }
                     val clicked = withContext(Dispatchers.Main) { webDomAutomation.clickUploadButton() }
                     if (clicked) {
                         pendingEditCoverNames = coverNames

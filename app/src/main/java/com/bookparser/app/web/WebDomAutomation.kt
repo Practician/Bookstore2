@@ -381,6 +381,33 @@ class WebDomAutomation(private val webView: WebView) {
         }
     }
 
+    /** Проверяет, появились ли файлы в списке вложений формы (авто-загрузка по change). */
+    suspend fun filesAlreadyUploaded(names: List<String>): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val namesJs = names.joinToString(",") { "'" + it.escapeJs() + "'" }
+            webView.evaluateJavascript(
+                """(function() {
+                    var names = [$namesJs];
+                    if (!names.length) return 'NO';
+                    var els = document.querySelectorAll('a, button, span, div, li, td');
+                    for (var n = 0; n < names.length; n++) {
+                        var found = false;
+                        for (var i = 0; i < els.length; i++) {
+                            var el = els[i];
+                            if (!el.textContent || el.textContent.indexOf(names[n]) === -1) continue;
+                            if (el.textContent.length > names[n].length + 120) continue;
+                            var html = el.outerHTML || '';
+                            if (/attachment[^0-9]{0,20}\d{5,}/i.test(html) || /\b\d{7,}\b/.test(html)) { found = true; break; }
+                        }
+                        if (!found) return 'NO';
+                    }
+                    return 'YES';
+                })();"""
+            ) { result ->
+                if (continuation.isActive) continuation.resume(result?.contains("YES") == true)
+            }
+        }
+
     /**
      * После загрузки файлов вставляет теги attachment: обложки — в конец
      * спойлера «Обложка», файлы книг — в конец hide «Скачать:» (если он есть).
@@ -405,6 +432,10 @@ class WebDomAutomation(private val webView: WebView) {
                         ta = best;
                     }
                     if (!ta) return '0';
+                    // Очищаем поля файлов: вложения уже загружены, иначе
+                    // предпросмотр/сохранение загрузит их второй раз.
+                    var fis = document.querySelectorAll('input[type="file"]');
+                    for (var fi = 0; fi < fis.length; fi++) { try { fis[fi].value = ''; } catch(e) {} }
                     function findId(name) {
                         var els = document.querySelectorAll('a, button, span, div, li, td');
                         var bestId = null;
@@ -518,6 +549,7 @@ class WebDomAutomation(private val webView: WebView) {
                     // Добавляем уже существующие файлы, если есть
                     if (fileInput.files && fileInput.files.length > 0) {
                         for (var i = 0; i < fileInput.files.length; i++) {
+                            if (fileInput.files[i].name === '$escapedFileName') return 'SUCCESS:already:' + fileInput.files.length;
                             dt.items.add(fileInput.files[i]);
                         }
                     }
