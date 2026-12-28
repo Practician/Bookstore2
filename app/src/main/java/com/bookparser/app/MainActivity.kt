@@ -1713,7 +1713,7 @@ class MainActivity : AppCompatActivity() {
     private fun processEditPublication(json: String, stage: Int = 0) {
         lifecycleScope.launch {
             try {
-                delay(1200)
+                delay(400)
                 val pageText = withContext(Dispatchers.Main) {
                     suspendCancellableCoroutine<String?> { cont ->
                         webViewForum.evaluateJavascript("document.body ? document.body.innerText.substring(0, 2000) : ''") { r -> cont.resume(r) }
@@ -1750,7 +1750,7 @@ class MainActivity : AppCompatActivity() {
                             webDomAutomation.insertAttachmentTags(pendingEditCoverNames, pendingEditBookNames)
                         }
                         if (tags >= expectedTags) break
-                        delay(2000)
+                        delay(700)
                     }
                     pendingEditCoverNames = emptyList()
                     pendingEditBookNames = emptyList()
@@ -1782,7 +1782,7 @@ class MainActivity : AppCompatActivity() {
                                 webDomAutomation.attachFileToDomInput(b64, name, mime, inputIndex = 0, dispatchChange = i == coverFiles.length() - 1)
                             }
                             if (ok) { attached++; if (name.isNotEmpty()) coverNames.add(name) }
-                            delay(800)
+                            delay(150)
                         }
                     }
                 }
@@ -1802,12 +1802,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     if (ok) { attached++; bookNames.add(name) }
-                    delay(1000)
+                    delay(150)
                 }
                 if (attached > 0) {
                     // Форум может сам загрузить файлы по событию change; тогда
                     // повторный клик «ЗАГРУЗИТЬ» создаёт вторую копию вложения.
-                    delay(4000)
+                    delay(1200)
                     val already = withContext(Dispatchers.Main) {
                         webDomAutomation.filesAlreadyUploaded(coverNames + bookNames)
                     }

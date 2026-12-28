@@ -439,15 +439,19 @@ class WebDomAutomation(private val webView: WebView) {
                 """(function() {
                     var names = [$namesJs];
                     if (!names.length) return 'NO';
-                    var els = document.querySelectorAll('a, button, span, div, li, td');
+                    var btns = document.querySelectorAll('button, a, input[type="button"]');
                     for (var n = 0; n < names.length; n++) {
                         var found = false;
-                        for (var i = 0; i < els.length; i++) {
-                            var el = els[i];
-                            if (!el.textContent || el.textContent.indexOf(names[n]) === -1) continue;
-                            if (el.textContent.length > names[n].length + 120) continue;
-                            var html = el.outerHTML || '';
-                            if (/\/dl\/post\/\d+\//.test(html) || /attachment[^0-9]{0,20}\d{8,}/i.test(html)) { found = true; break; }
+                        for (var i = 0; i < btns.length; i++) {
+                            var b = btns[i];
+                            var label = (b.getAttribute('title') || '') + ' ' + (b.getAttribute('aria-label') || '') + ' ' + (b.textContent || b.value || '');
+                            if (!/вставить/i.test(label) && label.indexOf('✚') === -1) continue;
+                            var node = b;
+                            for (var d = 0; d < 6 && node; d++) {
+                                if ((node.textContent || '').indexOf(names[n]) !== -1) { found = true; break; }
+                                node = node.parentElement;
+                            }
+                            if (found) break;
                         }
                         if (!found) return 'NO';
                     }
@@ -482,81 +486,59 @@ class WebDomAutomation(private val webView: WebView) {
                         ta = best;
                     }
                     if (!ta) return '0';
-                    function findId(name) {
-                        // Сначала ссылки на скачивание: /dl/post/<id>/<имя>
-                        var links = document.querySelectorAll('a[href*="/dl/post/"]');
-                        var best = null;
-                        for (var i = 0; i < links.length; i++) {
-                            var href = links[i].getAttribute('href') || '';
-                            var dm = href.match(/\/dl\/post\/(\d+)\//);
-                            if (!dm) continue;
-                            if (href.indexOf(name) !== -1 || (links[i].textContent || '').indexOf(name) !== -1) {
-                                if (!best || parseInt(dm[1], 10) > parseInt(best, 10)) best = dm[1];
+                    function findInsertButton(name) {
+                        var btns = document.querySelectorAll('button, a, input[type="button"]');
+                        var best = null, bestLen = 1e9;
+                        for (var i = 0; i < btns.length; i++) {
+                            var b = btns[i];
+                            var label = (b.getAttribute('title') || '') + ' ' + (b.getAttribute('aria-label') || '') + ' ' + (b.textContent || b.value || '');
+                            if (!/вставить/i.test(label) && label.indexOf('✚') === -1 && label.trim() !== '+') continue;
+                            var node = b;
+                            for (var d = 0; d < 6 && node; d++) {
+                                var t = node.textContent || '';
+                                if (t.indexOf(name) !== -1 && t.length < bestLen) { best = b; bestLen = t.length; break; }
+                                node = node.parentElement;
                             }
                         }
-                        if (best) return best;
-                        // Только элементы, где имя файла стоит рядом с номером:
-                        // родительский блок может содержать чужие вложения.
-                        var els = document.querySelectorAll('a, button');
-                        for (var i = 0; i < els.length; i++) {
-                            var el = els[i];
-                            var html = el.outerHTML || '';
-                            if (html.indexOf(name) === -1 && (el.textContent || '').indexOf(name) === -1) continue;
-                            var m = html.match(/\/dl\/post\/(\d+)\/[^"']*/)
-                                || html.match(/attachment[^0-9]{0,30}(\d{8,})/i)
-                                || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{8,})/i);
-                            if (m && html.indexOf(name) !== -1) return m[1];
-                        }
-                        return null;
+                        return best;
                     }
                     var text = ta.value;
                     var inserted = 0;
-                    // Убрать картинку, ошибочно вставленную в «Скачать:» раньше
                     text = text.replace(/\[attachment="?\d+:[^"\]]+\.(jpg|jpeg|png|webp)"?\]/gi, function(m, ext, offset) {
                         var before = text.slice(0, offset).toLowerCase();
-                        var hidePos = before.lastIndexOf('скачать');
-                        var spoilerPos = before.lastIndexOf('[spoiler=обложка');
-                        return hidePos > spoilerPos ? '' : m;
+                        return before.lastIndexOf('скачать') > before.lastIndexOf('[spoiler=обложка') ? '' : m;
                     });
-                    function fixExisting(name, id) {
-                        var re = new RegExp('\\[attachment="?\\d+:' + name.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '"?\\]', 'g');
-                        if (re.test(text)) {
-                            text = text.replace(re, '[attachment="' + id + ':' + name + '"]');
-                            inserted++;
-                            return true;
-                        }
+                    ta.value = text;
+                    function alreadyIn(name) {
+                        return new RegExp('\\[attachment="?\\d+:' + name.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).test(ta.value);
+                    }
+                    function insertViaButton(name, pos) {
+                        if (alreadyIn(name)) { inserted++; return true; }
+                        var btn = findInsertButton(name);
+                        if (!btn) return false;
+                        ta.focus();
+                        try { ta.setSelectionRange(pos, pos); } catch(e) {}
+                        btn.click();
+                        if (alreadyIn(name)) { inserted++; return true; }
                         return false;
                     }
                     coverNames.forEach(function(name) {
-                        var id = findId(name);
-                        if (!id) return;
-                        if (fixExisting(name, id)) return;
-                        var tag = '[attachment="' + id + ':' + name + '"]';
-                        var m = text.match(/\[spoiler=Обложка[^\]]*\]/i);
+                        var m = ta.value.match(/\[spoiler=Обложка[^\]]*\]/i);
                         if (!m) return;
-                        var close = text.indexOf('[/spoiler]', m.index + m[0].length);
+                        var close = ta.value.indexOf('[/spoiler]', m.index + m[0].length);
                         if (close === -1) return;
-                        text = text.slice(0, close).replace(/\s+$/, '') + '\n' + tag + text.slice(close);
-                        inserted++;
+                        insertViaButton(name, close);
                     });
                     bookNames.forEach(function(name) {
-                        var id = findId(name);
-                        if (!id) return;
-                        if (fixExisting(name, id)) return;
-                        var tag = '[attachment="' + id + ':' + name + '"]';
-                        var hideIdx = text.toLowerCase().indexOf('скачать');
+                        var hideIdx = ta.value.toLowerCase().indexOf('скачать');
                         if (hideIdx === -1) return;
-                        var close = text.indexOf('[/hide]', hideIdx);
+                        var close = ta.value.indexOf('[/hide]', hideIdx);
                         if (close === -1) return;
-                        text = text.slice(0, close).replace(/\s+$/, '') + ' ' + tag + text.slice(close);
-                        inserted++;
+                        insertViaButton(name, close);
                     });
                     if (inserted > 0) {
-                        // Очищаем поля файлов: вложения уже загружены, иначе
-                        // предпросмотр/сохранение загрузит их второй раз.
                         var fis = document.querySelectorAll('input[type="file"]');
                         for (var fi = 0; fi < fis.length; fi++) { try { fis[fi].value = ''; } catch(e) {} }
-                        ta.value = text;
                         ta.dispatchEvent(new Event('input', { bubbles: true }));
                         ta.dispatchEvent(new Event('change', { bubbles: true }));
                     }
