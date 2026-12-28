@@ -81,6 +81,6 @@ jobs:
         body_path: release_notes.md
         draft: false
         prerelease: false
-        files: app/build/outputs/apk/release/Bookstore-*.apk
+        files: app/build/outputs/apk/release/Bookstore2-*.apk
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
