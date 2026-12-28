@@ -508,9 +508,20 @@ class WebDomAutomation(private val webView: WebView) {
                         var before = text.slice(0, offset).toLowerCase();
                         return before.lastIndexOf('скачать') > before.lastIndexOf('[spoiler=обложка') ? '' : m;
                     });
+                    // Форум сокращает длинное имя в теге: Barchuk...sya.fb2.zip
+                    // Схлопнуть уже наплодившиеся одинаковые теги
+                    var seenTags = {};
+                    text = text.replace(/\[attachment="?\d+:[^"\]]+"?\]/g, function(m) {
+                        if (seenTags[m]) return '';
+                        seenTags[m] = 1;
+                        return m;
+                    });
                     ta.value = text;
                     function alreadyIn(name) {
-                        return new RegExp('\\[attachment="?\\d+:' + name.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).test(ta.value);
+                        var head = name.slice(0, 12).replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+                        var tail = name.slice(-12).replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+                        return new RegExp('\\[attachment="?\\d+:' + head).test(ta.value)
+                            || new RegExp(tail + '"?\\]').test(ta.value);
                     }
                     function insertViaButton(name, pos) {
                         if (alreadyIn(name)) { inserted++; return true; }
