@@ -156,11 +156,6 @@ class WebDomAutomation(private val webView: WebView) {
                     || document.getElementById('ed-1');
 
                 if (ta) {
-                    if (num) {
-                        var reason = document.querySelector('input[name*="reason" i]')
-                            || document.querySelector('input[name*="edit" i][type="text"]');
-                        if (reason) reason.value = num + ' книга';
-                    }
                     ta.value = text;
                     ta.dispatchEvent(new Event('input', { bubbles: true }));
                     ta.dispatchEvent(new Event('change', { bubbles: true }));
@@ -311,7 +306,7 @@ class WebDomAutomation(private val webView: WebView) {
                     // Серия одним пакетом: строка «Содержание: 1. ... 2. ...» — дописать книгу
                     if (num && annot) {
                         text = text.replace(/(Содержание:[^\n\[]*)/, function(m) {
-                            return m.indexOf(num + '.') !== -1 ? m : m.replace(/\s+$/, '') + ' ' + num + '. ' + series;
+                            return m.indexOf(num + '.') !== -1 ? m : m.replace(/\s+$/, '') + ' ' + num + '. ' + (bookTitle || series);
                         });
                     }
                     if (annot && text.indexOf(annot.substring(0, 40)) === -1 && text.indexOf('Содержание:') === -1) {
@@ -335,6 +330,11 @@ class WebDomAutomation(private val webView: WebView) {
                                 text = text.replace(/\s+$/, '') + '\n\n[spoiler=Аннотация:]' + block + '[/spoiler]';
                             }
                         }
+                    }
+                    if (num) {
+                        var reason = document.querySelector('input[name*="reason" i]')
+                            || document.querySelector('input[name*="edit" i][type="text"]');
+                        if (reason) reason.value = num + ' книга';
                     }
                     ta.value = text;
                     ta.dispatchEvent(new Event('input', { bubbles: true }));

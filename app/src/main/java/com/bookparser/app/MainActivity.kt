@@ -1229,9 +1229,9 @@ class MainActivity : AppCompatActivity() {
                         if (!response.isSuccessful) throw Exception("HTTP " + response.code)
                         String(response.body?.bytes() ?: ByteArray(0), charset("windows-1251"))
                     }
-                    val postId = Regex("do=edit_post[^\"']*?[&?]p=(\d+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
-                        ?: Regex("data-post=\"(\d+)\"", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
-                        ?: Regex("[&?]p=(\d+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                    val postId = Regex("do=edit_post[^\"']*?[&?]p=(\\d+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                        ?: Regex("data-post=\"(\\d+)\"", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                        ?: Regex("[&?]p=(\\d+)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
                     if (postId.isNullOrEmpty()) throw Exception("первый пост темы не найден")
                     pendingEditTopicId = cleanId
                     pendingEditJson = json
