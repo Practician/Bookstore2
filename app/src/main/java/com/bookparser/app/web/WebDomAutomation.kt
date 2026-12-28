@@ -495,26 +495,29 @@ class WebDomAutomation(private val webView: WebView) {
                             }
                         }
                         if (best) return best;
-                        var els = document.querySelectorAll('a, button, span, div, li, td');
+                        // Только элементы, где имя файла стоит рядом с номером:
+                        // родительский блок может содержать чужие вложения.
+                        var els = document.querySelectorAll('a, button');
                         for (var i = 0; i < els.length; i++) {
                             var el = els[i];
-                            if (!el.textContent || el.textContent.indexOf(name) === -1) continue;
-                            if (el.textContent.length > name.length + 200) continue;
-                            var node = el;
-                            for (var depth = 0; depth < 4 && node; depth++) {
-                                var html = node.outerHTML || '';
-                                var m = html.match(/\/dl\/post\/(\d+)\//)
-                                    || html.match(/attachment[^0-9]{0,30}(\d{8,})/i)
-                                    || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{8,})/i)
-                                    || html.match(/insert[^0-9]{0,30}(\d{8,})/i);
-                                if (m) return m[1];
-                                node = node.parentElement;
-                            }
+                            var html = el.outerHTML || '';
+                            if (html.indexOf(name) === -1 && (el.textContent || '').indexOf(name) === -1) continue;
+                            var m = html.match(/\/dl\/post\/(\d+)\/[^"']*/)
+                                || html.match(/attachment[^0-9]{0,30}(\d{8,})/i)
+                                || html.match(/[?&](?:id|attach_id|attachment_id)=(\d{8,})/i);
+                            if (m && html.indexOf(name) !== -1) return m[1];
                         }
                         return null;
                     }
                     var text = ta.value;
                     var inserted = 0;
+                    // Убрать картинку, ошибочно вставленную в «Скачать:» раньше
+                    text = text.replace(/\[attachment="?\d+:[^"\]]+\.(jpg|jpeg|png|webp)"?\]/gi, function(m, ext, offset) {
+                        var before = text.slice(0, offset).toLowerCase();
+                        var hidePos = before.lastIndexOf('скачать');
+                        var spoilerPos = before.lastIndexOf('[spoiler=обложка');
+                        return hidePos > spoilerPos ? '' : m;
+                    });
                     function fixExisting(name, id) {
                         var re = new RegExp('\\[attachment="?\\d+:' + name.replace(/[.*+?^$()|[\]\\]/g, '\\$&') + '"?\\]', 'g');
                         if (re.test(text)) {

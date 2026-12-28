@@ -1744,11 +1744,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     var tags = 0
+                    val expectedTags = pendingEditCoverNames.size + pendingEditBookNames.size
                     for (attempt in 0 until 12) {
                         tags = withContext(Dispatchers.Main) {
                             webDomAutomation.insertAttachmentTags(pendingEditCoverNames, pendingEditBookNames)
                         }
-                        if (tags > 0) break
+                        if (tags >= expectedTags) break
                         delay(2000)
                     }
                     pendingEditCoverNames = emptyList()
