@@ -2201,7 +2201,19 @@
 
                 finalBB += `[SPOILER=Аннотация]`;
 
+                const seenAnnot = new Set();
                 g.items.forEach((b, idx) => {
+                    const annotRaw = (b.annotation || '').trim()
+                        .replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
+                        .replace(/https?:\/\/\S+/gi, '')
+                        .replace(/\bwww\.\S+/gi, '')
+                        .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '')
+                        .replace(/[ \t]{2,}/g, ' ')
+                        .replace(/\n{3,}/g, '\n\n')
+                        .trim();
+                    const annotKey = annotRaw.toLowerCase().replace(/\s+/g, ' ').substring(0, 120);
+                    if (!annotRaw || seenAnnot.has(annotKey)) return;
+                    seenAnnot.add(annotKey);
                     if (idx > 0) finalBB += `\n\n`;
                     else finalBB += `\n`;
 
@@ -2217,7 +2229,7 @@
                         const num = b.seriesNum || (idx + 1);
                         finalBB += `[B]${num}. ${itemTitle}[/B]\n`;
                     }
-                    finalBB += `${(b.annotation || 'Добавить аннотацию').trim()}`;
+                    finalBB += `${annotRaw}`;
                 });
 
                 finalBB += `\n[/SPOILER]\n`;

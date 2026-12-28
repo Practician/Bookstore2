@@ -350,9 +350,20 @@ class WebDomAutomation(private val webView: WebView) {
                             return m.indexOf(num + '.') !== -1 ? m : m.replace(/\s+$/, '') + ' ' + num + '. ' + (bookTitle || series);
                         });
                     }
-                    if (annot && text.indexOf(annot.substring(0, 40)) === -1 && text.indexOf('Содержание:') === -1) {
-                        var head = series ? series + (num ? ' ' + num : '') : num;
-                        var block = '\n\n' + head + '\n' + annot + '\n';
+                    var annotClean = annot ? annot.trim()
+                        .replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
+                        .replace(/https?:\/\/\S+/gi, '')
+                        .replace(/\bwww\.\S+/gi, '')
+                        .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '')
+                        .replace(/[ \t]{2,}/g, ' ')
+                        .replace(/\n{3,}/g, '\n\n')
+                        .trim() : '';
+                    var norm = function(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); };
+                    var annotSame = annotClean && norm(text).indexOf(norm(annotClean).substring(0, 120)) !== -1;
+                    if (annotClean && !annotSame && text.indexOf('Содержание:') === -1) {
+                        var head = (series ? series + (num ? ' ' + num : '') : num)
+                            + (bookTitle ? '. ' + bookTitle : '');
+                        var block = '\n\n' + head + '\n' + annotClean + '\n';
                         var m = text.match(/\[spoiler=Аннотаци[^\]]*\]/i);
                         var done = false;
                         if (m) {
