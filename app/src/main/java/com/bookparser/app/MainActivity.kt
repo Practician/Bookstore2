@@ -65,6 +65,12 @@ class MainActivity : AppCompatActivity() {
     private var isWaitingForLogin = false
     private var pendingBookJson: String? = null
     private var isPublishing = false
+    // Semi-auto announcement in «Беседы о книгах»: BB-code waiting for the
+    // reply form to load. Stage 1 = full reply form, stage 2 = topic page
+    // quick-reply fallback. Submit is always pressed by the user.
+    private var pendingAnnouncementTopicId: String? = null
+    private var pendingAnnouncementBb: String? = null
+    private var announcementStage = 0
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     
     // Staged book files — filled one-by-one via stageBookFile bridge calls
@@ -414,6 +420,41 @@ class MainActivity : AppCompatActivity() {
                     isPublishing = false
                     val cleanUrl = url.split("&").firstOrNull { it.contains("showtopic=") } ?: url
                     parserCallback("if(window.onBookPublished) window.onBookPublished('${cleanUrl.escapeJs()}');")
+                }
+
+                // Semi-auto announcement: fill the reply form once it loads.
+                if (pendingAnnouncementBb != null && url != null
+                    && (url.contains("act=Post") || url.contains("act=post")
+                        || url.contains("showtopic=" + pendingAnnouncementTopicId))
+                ) {
+                    val annBb = pendingAnnouncementBb!!
+                    val annTopicId = pendingAnnouncementTopicId
+                    lifecycleScope.launch {
+                        val filled = try {
+                            WebDomAutomation(webViewForum).fillBbCode(annBb)
+                        } catch (e: Exception) {
+                            AppLogger.e(TAG, "Announcement fill failed: ${e.message}")
+                            false
+                        }
+                        if (filled) {
+                            pendingAnnouncementBb = null
+                            pendingAnnouncementTopicId = null
+                            announcementStage = 0
+                            parserCallback("if(window.onAnnouncementFormResult) window.onAnnouncementFormResult(true, '');")
+                        } else if (announcementStage == 1 && annTopicId != null) {
+                            // Full reply form not recognised: fall back to the
+                            // topic page itself (quick reply editor).
+                            announcementStage = 2
+                            webViewForum.loadUrl(
+                                "https://4pda.to/forum/index.php?showtopic=" + annTopicId + "&view=getlastpost"
+                            )
+                        } else {
+                            pendingAnnouncementBb = null
+                            pendingAnnouncementTopicId = null
+                            announcementStage = 0
+                            parserCallback("if(window.onAnnouncementFormResult) window.onAnnouncementFormResult(false, 'форма ответа не найдена');")
+                        }
+                    }
                 }
 
                 // Handle publication trigger
@@ -986,6 +1027,107 @@ class MainActivity : AppCompatActivity() {
                 pendingBookJson = bookData.toString()
                 showForumWebView()
                 webViewForum.loadUrl(URL_NEW_TOPIC)
+            }
+        }
+
+        /**
+         * Semi-auto announcement: open the reply form of a thematic topic in
+         * «Беседы о книгах» (forum 76) with the announcement pre-filled.
+         * The user reviews the text and presses submit himself.
+         */
+        @android.webkit.JavascriptInterface
+        fun openAnnouncement(topicId: String, bbCode: String) {
+            runOnUiThread {
+                val cleanId = topicId.filter { it.isDigit() }
+                if (cleanId.isEmpty() || bbCode.isBlank()) {
+                    parserCallback("if(window.onAnnouncementFormResult) window.onAnnouncementFormResult(false, 'пустая тема или текст анонса');")
+                    return@runOnUiThread
+                }
+                pendingAnnouncementTopicId = cleanId
+                pendingAnnouncementBb = bbCode
+                announcementStage = 1
+                showForumWebView()
+                // IP.Board full reply form; onPageFinished falls back to the
+                // topic page quick reply if this form is not recognised.
+                webViewForum.loadUrl(
+                    "https://4pda.to/forum/index.php?act=Post&CODE=02&f=76&t=" + cleanId
+                )
+            }
+        }
+
+        /**
+         * Scan the «Беседы о книгах» (forum 76) topic list the same way
+         * 4pda-Digest-Bookstore does (last-post order, first pages) and
+         * return [{id, title}] to the parser as base64 JSON.
+         */
+        @android.webkit.JavascriptInterface
+        fun fetchTalksCatalog() {
+            val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
+            val savedCookies = getSavedCookies() ?: ""
+            val allCookies = if (cmCookies.length >= savedCookies.length) cmCookies else savedCookies
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val byId = linkedMapOf<String, String>()
+                    val anchorRe = Regex(
+                        """<a[^>]+href="[^"]*showtopic=(\d+)[^"]*"[^>]*>(.*?)</a>""",
+                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                    )
+                    for (page in 0 until 3) {
+                        val st = if (page == 0) "" else "&st=" + (page * 30)
+                        val url = "https://4pda.to/forum/index.php?showforum=76" +
+                            "&sort_key=last_post&sort_by=Z-A&topicfilter=all&prune_day=100" + st
+                        val request = okhttp3.Request.Builder().url(url)
+                            .header("User-Agent", MOBILE_UA)
+                            .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
+                            .build()
+                        val html = sharedHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) throw Exception("HTTP " + response.code)
+                            String(response.body?.bytes() ?: ByteArray(0), charset("windows-1251"))
+                        }
+                        var foundOnPage = 0
+                        for (m in anchorRe.findAll(html)) {
+                            val hrefPart = m.value.substringBefore(">")
+                            if (Regex("[&?](p|pid|act|view=findpost)=", RegexOption.IGNORE_CASE).containsMatchIn(hrefPart)) continue
+                            val id = m.groupValues[1]
+                            val title = m.groupValues[2]
+                                .replace(Regex("<[^>]+>"), "")
+                                .replace("&quot;", "\"")
+                                .replace("&amp;", "&")
+                                .replace("&lt;", "<")
+                                .replace("&gt;", ">")
+                                .replace("&nbsp;", " ")
+                                .replace(Regex("&#(\d+);")) { r ->
+                                    r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+                                }
+                                .replace(Regex("\\s+"), " ")
+                                .trim()
+                            if (title.length < 4 || byId.containsKey(id)) continue
+                            byId[id] = title
+                            foundOnPage++
+                        }
+                        if (foundOnPage == 0) break
+                    }
+                    val arr = org.json.JSONArray()
+                    for ((id, title) in byId) {
+                        arr.put(JSONObject().apply {
+                            put("id", id)
+                            put("title", title)
+                        })
+                    }
+                    val b64 = android.util.Base64.encodeToString(
+                        arr.toString().toByteArray(Charsets.UTF_8),
+                        android.util.Base64.NO_WRAP
+                    )
+                    runOnUiThread {
+                        parserCallback("if(window.onTalksCatalog) window.onTalksCatalog('$b64');")
+                    }
+                } catch (e: Exception) {
+                    AppLogger.e(TAG, "fetchTalksCatalog failed: ${e.message}")
+                    val msg = (e.message ?: "ошибка сети").escapeJs()
+                    runOnUiThread {
+                        parserCallback("if(window.onTalksCatalogError) window.onTalksCatalogError('$msg');")
+                    }
+                }
             }
         }
 

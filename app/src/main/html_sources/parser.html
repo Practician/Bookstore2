@@ -920,6 +920,34 @@
                 onclick="searchOnForum()">🔍 Поиск на форуме</button>
         </div>
 
+        <div class="card" id="announceCard">
+            <h3>📣 Анонс в «Беседах о книгах»</h3>
+            <label style="display:flex; align-items:center; gap:8px; margin:8px 0;">
+                <input type="checkbox" id="annEnabled" checked onchange="onAnnounceToggle()" style="transform:scale(1.3);">
+                <span>Предложить анонс после публикации книги</span>
+            </label>
+            <div id="announceBody">
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <select id="annTopicSelect" onchange="onAnnounceTopicChange()" style="flex:1; min-width:200px; padding:10px; border-radius:8px;"></select>
+                    <button class="btn btn-info" onclick="refreshAnnounceCatalog()">🔄 Темы раздела</button>
+                </div>
+                <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
+                <textarea id="annPreview" class="bb-box" readonly placeholder="Предпросмотр анонса появится после загрузки книги…"></textarea>
+                <div id="annPending" style="display:none; margin-top:10px; padding:10px; border:1px solid #f39c12; border-radius:8px;">
+                    <div id="annPendingText" style="margin-bottom:8px;"></div>
+                    <label id="annDupRow" style="display:none; align-items:center; gap:8px; margin:8px 0;">
+                        <input type="checkbox" id="annDupOverride" style="transform:scale(1.3);">
+                        <span>Эта книга уже анонсировалась в выбранную тему — всё равно открыть форму</span>
+                    </label>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button class="btn btn-success" style="flex:1; min-width:160px;" onclick="confirmOpenAnnouncement()">📣 Открыть форму анонса</button>
+                        <button class="btn btn-primary" style="flex:1; min-width:140px;" onclick="markAnnouncementDone()">✅ Я отправил</button>
+                        <button class="btn" style="flex:1; min-width:120px;" onclick="skipAnnouncement()">Пропустить</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
 
     </div>
 
@@ -1120,6 +1148,7 @@
             area.addEventListener('drop', e => { e.preventDefault(); area.classList.remove('drag'); handleFiles(e.dataTransfer.files); });
             input.addEventListener('change', e => handleFiles(e.target.files));
 
+            initAnnouncement();
             setTimeout(() => {
                 const bs = document.getElementById('bridgeStatus');
                 if (window.AndroidBridge) {
@@ -2171,8 +2200,644 @@
             });
 
             document.getElementById('bbArea').value = finalBB.trim();
+            if (typeof updateAnnouncementSuggestion === 'function') updateAnnouncementSuggestion();
         }
 
+
+
+        // ════════════════════════════════════════════════
+        //  АНОНС В «БЕСЕДАХ О КНИГАХ» (полуавтомат)
+        //  Каталоги жанров/алиасов/родителей и фильтры тем перенесены
+        //  из 4pda-Digest-Bookstore (4pda_digest_mobile.html).
+        // ════════════════════════════════════════════════
+        // === ANNOUNCE-LOGIC-START ===
+    const PDA_GENRES = {
+        'Фантастика': '1', 'Альтернативная история': '2', 'Боевая фантастика': '3', 'Детективная фантастика': '4',
+        'Киберпанк/Стимпанк/Паропанк': '5', 'Космическая фантастика': '6', 'ЛитРПГ/РеалРПГ': '7', 'Научная фантастика': '8',
+        'Назад в СССР': '9', 'Попаданцы': '10', 'Постапокалипсис': '11', 'Социально-психологическая фантастика': '12',
+        'Хроноопера': '13', 'Юмористическая фантастика': '14', 'Фэнтези': '15', 'Боевик': '16', 'Детектив': '17',
+        'Криминал': '18', 'Мистика и ужасы': '19', 'Приключения': '20', 'Триллеры': '21', 'История': '22',
+        'Контркультура': '23', 'Политика': '24', 'Культурология': '25', 'Публицистика': '26', 'Критика': '27',
+        'Документальная литература': '28', 'Философия': '29', 'Психология': '30', 'Бизнес литература': '31',
+        'Юриспруденция': '32', 'Спорт': '33', 'Юмор': '34', 'Романы и повести': '35', 'Драматургия и комедия': '36',
+        'Мемуары и биографии': '37', 'Сказки, мифы и легенды': '38', 'О войне': '39', 'Поэзия': '40',
+        'Природа и животные': '41', 'Путешествия и география': '42', 'Дом и семья': '43', 'Детская литература': '44',
+        'Домашние животные': '45', 'Кулинария': '46', 'Журналы и комиксы': '47', 'Медицина и здоровье': '48',
+        'Религия и эзотерика': '49', 'Сад и огород': '50', 'Сделай сам': '51', 'Хобби и досуг': '52',
+        'Наука и образование': '53', 'Компьютерная литература': '54', 'Справочная литература': '55',
+        'Технические науки': '56', 'Языки и словари': '57'
+    };
+const GENRE_ALIASES = {
+    // Альтернативная история
+    'альтернативная история': 'Альтернативная история',
+    'альт. история': 'Альтернативная история',
+    'альт история': 'Альтернативная история',
+    'альтернативка': 'Альтернативная история',
+    'ал. история': 'Альтернативная история',
+    'аи': 'Альтернативная история',
+    // Боевая фантастика
+    'боевая фантастика': 'Боевая фантастика',
+    'боевик-фантастика': 'Боевая фантастика',
+    'боевик фантастика': 'Боевая фантастика',
+    'военная фантастика': 'Боевая фантастика',
+    // Детективная фантастика
+    'детективная фантастика': 'Детективная фантастика',
+    'фантастический детектив': 'Детективная фантастика',
+    // Киберпанк
+    'киберпанк': 'Киберпанк/Стимпанк/Паропанк',
+    'киберпанк/стимпанк/паропанк': 'Киберпанк/Стимпанк/Паропанк',
+    'киберпанк/стимпанк/паропанк фантастика': 'Киберпанк/Стимпанк/Паропанк',
+    'киберпанк фантастика': 'Киберпанк/Стимпанк/Паропанк',
+    'стимпанк фантастика': 'Киберпанк/Стимпанк/Паропанк',
+    'паропанк фантастика': 'Киберпанк/Стимпанк/Паропанк',
+    'стимпанк': 'Киберпанк/Стимпанк/Паропанк',
+    'паропанк': 'Киберпанк/Стимпанк/Паропанк',
+    'cyberpunk': 'Киберпанк/Стимпанк/Паропанк',
+    // Космическая фантастика
+    'космическая фантастика': 'Космическая фантастика',
+    'космоопера': 'Космическая фантастика',
+    'космос': 'Космическая фантастика',
+    'космофантастика': 'Космическая фантастика',
+    // ЛитРПГ
+    'литрпг': 'ЛитРПГ/РеалРПГ',
+    'литрпг фантастика': 'ЛитРПГ/РеалРПГ',
+    'литрпг/реалрпг фантастика': 'ЛитРПГ/РеалРПГ',
+    'реалрпг фантастика': 'ЛитРПГ/РеалРПГ',
+    'лит.рпг': 'ЛитРПГ/РеалРПГ',
+    'лит рпг': 'ЛитРПГ/РеалРПГ',
+    'реалрпг': 'ЛитРПГ/РеалРПГ',
+    'реал рпг': 'ЛитРПГ/РеалРПГ',
+    'litrpg': 'ЛитРПГ/РеалРПГ',
+    'realrpg': 'ЛитРПГ/РеалРПГ',
+    // Научная фантастика
+    'научная фантастика': 'Научная фантастика',
+    'нф': 'Научная фантастика',
+    'сф': 'Научная фантастика',
+    'sci-fi': 'Научная фантастика',
+    'scifi': 'Научная фантастика',
+    // Назад в СССР
+    'назад в ссср': 'Назад в СССР',
+    'назад в советский союз': 'Назад в СССР',
+    'попаданец в ссср': 'Назад в СССР',
+    // Попаданцы
+    'попаданцы': 'Попаданцы',
+    'попаданец': 'Попаданцы',
+    'попаданка': 'Попаданцы',
+    'isekai': 'Попаданцы',
+    'исекай': 'Попаданцы',
+    // Постапокалипсис
+    'постапокалипсис': 'Постапокалипсис',
+    'постапок': 'Постапокалипсис',
+    'апокалипсис': 'Постапокалипсис',
+    // Социально-психологическая
+    'социально-психологическая фантастика': 'Социально-психологическая фантастика',
+    'социальная фантастика': 'Социально-психологическая фантастика',
+    'психологическая фантастика': 'Социально-психологическая фантастика',
+    // Хроноопера
+    'хроноопера': 'Хроноопера',
+    'хронофантастика': 'Хроноопера',
+    // Юмористическая фантастика
+    'юмористическая фантастика': 'Юмористическая фантастика',
+    'юмфант': 'Юмористическая фантастика',
+    // Фэнтези
+    'фэнтези': 'Фэнтези',
+    'фентези': 'Фэнтези',
+    'темное фэнтези': 'Фэнтези',
+    'тёмное фэнтези': 'Фэнтези',
+    'dark fantasy': 'Фэнтези',
+    'городское фэнтези': 'Фэнтези',
+    'героическое фэнтези': 'Фэнтези',
+    'эпическое фэнтези': 'Фэнтези',
+    'боевое фэнтези': 'Фэнтези',
+    // Боевик
+    'боевик': 'Боевик',
+    'экшн': 'Боевик',
+    'экшен': 'Боевик',
+    'action': 'Боевик',
+    // Детектив
+    'детектив': 'Детектив',
+    'детективный роман': 'Детектив',
+    'иронический детектив': 'Детектив',
+    'полицейский детектив': 'Детектив',
+    // Криминал
+    'криминал': 'Криминал',
+    'криминальный роман': 'Криминал',
+    'криминальная драма': 'Криминал',
+    // Мистика и ужасы
+    'мистика': 'Мистика и ужасы',
+    'ужасы': 'Мистика и ужасы',
+    'хоррор': 'Мистика и ужасы',
+    'horror': 'Мистика и ужасы',
+    'мистика и ужасы': 'Мистика и ужасы',
+    // Приключения
+    'приключения': 'Приключения',
+    'приключенческий роман': 'Приключения',
+    // Триллеры
+    'триллер': 'Триллеры',
+    'триллеры': 'Триллеры',
+    'психологический триллер': 'Триллеры',
+    // История (НЕ «альтернативная»)
+    'историческая проза': 'История',
+    'исторический роман': 'История',
+    'исторический детектив': 'История',
+    // Контркультура
+    'контркультура': 'Контркультура',
+    // Политика
+    'политика': 'Политика',
+    'политический роман': 'Политика',
+    'политический детектив': 'Политика',
+    // Культурология
+    'культурология': 'Культурология',
+    // Публицистика
+    'публицистика': 'Публицистика',
+    // Критика
+    'критика': 'Критика',
+    'литературная критика': 'Критика',
+    // Документальная литература
+    'документальная литература': 'Документальная литература',
+    'документалистика': 'Документальная литература',
+    'нон-фикшн': 'Документальная литература',
+    'нонфикшн': 'Документальная литература',
+    'non-fiction': 'Документальная литература',
+    // Философия
+    'философия': 'Философия',
+    // Психология
+    'психология': 'Психология',
+    'самопомощь': 'Психология',
+    'саморазвитие': 'Психология',
+    // Бизнес
+    'бизнес': 'Бизнес литература',
+    'бизнес литература': 'Бизнес литература',
+    'бизнес-литература': 'Бизнес литература',
+    'экономика': 'Бизнес литература',
+    'финансы': 'Бизнес литература',
+    // Юриспруденция
+    'юриспруденция': 'Юриспруденция',
+    'право': 'Юриспруденция',
+    'юридическая литература': 'Юриспруденция',
+    // Спорт (ТОЛЬКО точное слово, не «киберспорт»)
+    'спорт': 'Спорт',
+    'спортивная литература': 'Спорт',
+    'фитнес': 'Спорт',
+    // Юмор
+    'юмор': 'Юмор',
+    'комедия': 'Юмор',
+    'юмористическая проза': 'Юмор',
+    // Романы и повести
+    'роман': 'Романы и повести',
+    'повесть': 'Романы и повести',
+    'романы и повести': 'Романы и повести',
+    'любовный роман': 'Романы и повести',
+    'любовная фантастика': 'Романы и повести',
+    'романтика': 'Романы и повести',
+    'романтическая фантастика': 'Романы и повести',
+    'эротика': 'Романы и повести',
+    // Драматургия
+    'драматургия': 'Драматургия и комедия',
+    'пьеса': 'Драматургия и комедия',
+    'драма': 'Драматургия и комедия',
+    // Мемуары
+    'мемуары': 'Мемуары и биографии',
+    'биография': 'Мемуары и биографии',
+    'автобиография': 'Мемуары и биографии',
+    'мемуары и биографии': 'Мемуары и биографии',
+    // Сказки
+    'сказки': 'Сказки, мифы и легенды',
+    'мифы': 'Сказки, мифы и легенды',
+    'легенды': 'Сказки, мифы и легенды',
+    'мифология': 'Сказки, мифы и легенды',
+    'сказки, мифы и легенды': 'Сказки, мифы и легенды',
+    // О войне
+    'о войне': 'О войне',
+    'военная проза': 'О войне',
+    'военно-историческая проза': 'О войне',
+    'военный роман': 'О войне',
+    // Поэзия
+    'поэзия': 'Поэзия',
+    'стихи': 'Поэзия',
+    // Природа и животные
+    'природа и животные': 'Природа и животные',
+    'о животных': 'Природа и животные',
+    'про животных': 'Природа и животные',
+    // Путешествия
+    'путешествия': 'Путешествия и география',
+    'путешествия и география': 'Путешествия и география',
+    'география': 'Путешествия и география',
+    'травелог': 'Путешествия и география',
+    // Дом и семья
+    'дом и семья': 'Дом и семья',
+    'семья': 'Дом и семья',
+    // Детская литература
+    'детская литература': 'Детская литература',
+    'для детей': 'Детская литература',
+    'подростковая литература': 'Детская литература',
+    'young adult': 'Детская литература',
+    'янг эдалт': 'Детская литература',
+    // Домашние животные
+    'домашние животные': 'Домашние животные',
+    'о домашних животных': 'Домашние животные',
+    // Кулинария
+    'кулинария': 'Кулинария',
+    'кулинарные рецепты': 'Кулинария',
+    'кухня': 'Кулинария',
+    // Журналы и комиксы
+    'журналы': 'Журналы и комиксы',
+    'комиксы': 'Журналы и комиксы',
+    'манга': 'Журналы и комиксы',
+    'журналы и комиксы': 'Журналы и комиксы',
+    // Медицина
+    'медицина': 'Медицина и здоровье',
+    'здоровье': 'Медицина и здоровье',
+    'медицина и здоровье': 'Медицина и здоровье',
+    // Религия
+    'религия': 'Религия и эзотерика',
+    'эзотерика': 'Религия и эзотерика',
+    'религия и эзотерика': 'Религия и эзотерика',
+    'эзотерическая литература': 'Религия и эзотерика',
+    // Сад и огород
+    'сад и огород': 'Сад и огород',
+    'садоводство': 'Сад и огород',
+    'огородничество': 'Сад и огород',
+    // Сделай сам
+    'сделай сам': 'Сделай сам',
+    'diy': 'Сделай сам',
+    'рукоделие': 'Сделай сам',
+    // Хобби и досуг
+    'хобби': 'Хобби и досуг',
+    'хобби и досуг': 'Хобби и досуг',
+    'досуг': 'Хобби и досуг',
+    // Наука и образование
+    'наука и образование': 'Наука и образование',
+    'образование': 'Наука и образование',
+    'наука': 'Наука и образование',
+    'научпоп': 'Наука и образование',
+    'научная литература': 'Наука и образование',
+    // Компьютерная литература
+    'компьютерная литература': 'Компьютерная литература',
+    'программирование': 'Компьютерная литература',
+    'it': 'Компьютерная литература',
+    'информатика': 'Компьютерная литература',
+    // Справочная литература
+    'справочная литература': 'Справочная литература',
+    'справочник': 'Справочная литература',
+    'энциклопедия': 'Справочная литература',
+    'словарь': 'Языки и словари',
+    // Технические науки
+    'технические науки': 'Технические науки',
+    'техника': 'Технические науки',
+    'инженерия': 'Технические науки',
+    // Языки и словари
+    'языки и словари': 'Языки и словари',
+    'иностранные языки': 'Языки и словари',
+    'лингвистика': 'Языки и словари',
+    // Темы Бесед (Forum Topics as Genres)
+    'круто вы попали!': 'Попаданцы',
+    'книги в жанре фэнтези': 'Фэнтези',
+    'космическая и научная фантастика': 'Научная фантастика',
+    'литрпг и книги по мотивам игр': 'ЛитРПГ/РеалРПГ',
+    'учебная литература.': 'Наука и образование',
+    'библиотека «история в биографиях и мемуарах»': 'Мемуары и биографии',
+    'что читаем? советуем и делимся книгами': 'Романы и повести',
+};
+const GENRE_PARENTS = {
+    'фантастика': ['боевая фантастика','детективная фантастика','киберпанк/стимпанк/паропанк',
+        'космическая фантастика','литрпг/реалрпг','научная фантастика','назад в ссср',
+        'попаданцы','постапокалипсис','социально-психологическая фантастика',
+        'хроноопера','юмористическая фантастика','альтернативная история'],
+    'история': ['альтернативная история'],
+    'детектив': ['детективная фантастика'],
+    'документальная литература': ['мемуары и биографии', 'публицистика', 'критика'],
+    'роман': ['романы и повести'],
+};
+        const ANN_NON_BOOK_TITLE = /(поздравить\s+с\s|поздравлени[ея]\s+(от|с\s)|поздравляем(?![а-яё])|с\s+наступающим|с\s+новым\s+годом|с\s+рождеством|новогодн|новый\s+20\d\d\s+год\s+в\s|украшаем\s+[её]лк|смешные\s+картинки|призы\s+для\s+участников|конкурс(?![а-яё])(?!\s*:?\s*(?:рассказ|сборник))|фотоконкурс|поздравление\s+от\s+команды|объявление\s+(?:администрации|от\s+команды|для\s+всех)|опрос(?![а-яё])|голосовани[ея]\s+за\s|викторин[аы](?![а-яё])|правила\s+(?:раздела|форума|темы)|розыгрыш\s+призов|итоги\s+20\d\d\s+года\s+в\s)/i;
+        const ANN_JUNK_TOPICS = /лучшая\s+книга|юзерскрипт|парсер\s+книг|инфотур\s+по\s+книгохранилищу/i;
+
+        // Известные тематические темы «Бесед» и их жанровые связи (mapGenre из Digest).
+        const ANN_KNOWN_TOPICS = [
+            { id: '217941', title: 'Круто вы попали!', genres: ['Попаданцы', 'Назад в СССР', 'Альтернативная история'], keywords: ['попаданец', 'попаданцы', 'попал в', 'перенёсся', 'перенесся'], priority: 30 },
+            { id: '47830', title: 'ЛитРПГ и книги по мотивам игр', genres: ['ЛитРПГ/РеалРПГ'], keywords: ['литрпг', 'реалрпг', 'игра', 'игровой', 'уровень', 'прокачк', 'система'], priority: 30 },
+            { id: '75765', title: 'Книги в жанре фэнтези', genres: ['Фэнтези'], keywords: ['фэнтези', 'маг', 'эльф', 'дракон', 'королевств'], priority: 20 },
+            { id: '122471', title: 'Боевая фантастика и приключения', genres: ['Боевая фантастика', 'Приключения', 'Боевик'], keywords: ['боевая фантастика', 'приключени'], priority: 20 },
+            { id: '8312', title: 'Космическая и научная фантастика', genres: ['Космическая фантастика', 'Научная фантастика'], keywords: ['космос', 'космическ', 'звездолёт', 'звездолет', 'планет'], priority: 20 },
+            { id: '65425', title: 'Альтернативная история', genres: ['Альтернативная история', 'История'], keywords: ['альтернативная история', 'альтернативк'], priority: 20 },
+            { id: '1102008', title: 'Выживание. Остаться в живых', genres: ['Постапокалипсис'], keywords: ['выживани', 'остаться в живых', 'постапокалип', 'апокалип', 'катастроф', 'выжить'], priority: 25 }
+        ];
+
+        function annNormalizeGenre(g) {
+            const n = String(g || '').trim();
+            if (!n) return '';
+            const low = n.toLowerCase();
+            if (GENRE_ALIASES[low]) return GENRE_ALIASES[low];
+            const canon = Object.keys(PDA_GENRES).find(k => k.toLowerCase() === low);
+            return canon || n;
+        }
+
+        function annBookGenres(bookList) {
+            const raw = [];
+            (bookList || []).forEach(b => {
+                String(b.genre || '').split(',').forEach(g => { if (g.trim()) raw.push(g.trim()); });
+                String(b.genreCode || '').split(/[,\s;]+/).forEach(c => {
+                    const code = c.trim().toLowerCase();
+                    if (code && typeof GENRE_MAP !== 'undefined' && GENRE_MAP[code]) raw.push(GENRE_MAP[code]);
+                });
+            });
+            let result = [...new Set(raw.map(annNormalizeGenre).filter(Boolean))];
+            // Убираем жанр-родитель, если есть его ребёнок (GENRE_PARENTS из Digest).
+            result = result.filter(g => {
+                const children = GENRE_PARENTS[g.toLowerCase()];
+                return !(children && result.some(o => children.includes(o.toLowerCase())));
+            });
+            return result;
+        }
+
+        function annTopicGenres(topic) {
+            if (topic.genres && topic.genres.length) return topic.genres.map(annNormalizeGenre);
+            const fromTitle = [];
+            const lowTitle = String(topic.title || '').toLowerCase();
+            if (GENRE_ALIASES[lowTitle]) fromTitle.push(GENRE_ALIASES[lowTitle]);
+            Object.keys(PDA_GENRES).forEach(g => {
+                if (lowTitle.includes(g.toLowerCase())) fromTitle.push(g);
+            });
+            return [...new Set(fromTitle)];
+        }
+
+        function scoreAnnouncementTopic(topic, bookGenres, text) {
+            const tGenres = annTopicGenres(topic);
+            let score = topic.priority || 0;
+            (bookGenres || []).forEach((g, idx) => {
+                if (tGenres.includes(g)) score += idx === 0 ? 100 : 60;
+                // Родитель/ребёнок: частичное совпадение.
+                const children = GENRE_PARENTS[g.toLowerCase()] || [];
+                if (tGenres.some(t => children.includes(t.toLowerCase()))) score += 25;
+                tGenres.forEach(t => {
+                    const tChildren = GENRE_PARENTS[t.toLowerCase()] || [];
+                    if (tChildren.includes(g.toLowerCase())) score += 25;
+                });
+            });
+            const hay = String(text || '').toLowerCase();
+            (topic.keywords || []).forEach(kw => { if (hay.includes(kw)) score += 15; });
+            const titleLow = String(topic.title || '').toLowerCase();
+            if (titleLow && hay.includes(titleLow)) score += 10;
+            return score;
+        }
+
+        function suggestAnnouncementTopic(topics, bookGenres, text, rememberedId) {
+            const list = (topics || []).filter(t => t && t.id);
+            if (!list.length) return null;
+            if (rememberedId) {
+                const remembered = list.find(t => String(t.id) === String(rememberedId));
+                if (remembered) return { topic: remembered, score: 100000, remembered: true };
+            }
+            let best = null;
+            list.forEach(t => {
+                const score = scoreAnnouncementTopic(t, bookGenres, text);
+                if (!best || score > best.score) best = { topic: t, score, remembered: false };
+            });
+            return best;
+        }
+        // === ANNOUNCE-LOGIC-END ===
+
+        let annCatalog = ANN_KNOWN_TOPICS.slice();
+        let annSnapshot = null;
+        let annPending = null;
+        let annManualTopicId = '';
+
+        function annStoreGet(key, def) {
+            try {
+                if (window.AndroidBridge && AndroidBridge.getSetting) return AndroidBridge.getSetting(key, def || '');
+            } catch (e) {}
+            try { return localStorage.getItem(key) ?? (def || ''); } catch (e) { return def || ''; }
+        }
+        function annStoreSet(key, value) {
+            try {
+                if (window.AndroidBridge && AndroidBridge.saveSetting) { AndroidBridge.saveSetting(key, value); return; }
+            } catch (e) {}
+            try { localStorage.setItem(key, value); } catch (e) {}
+        }
+        function annStoreJson(key, def) {
+            try { const v = JSON.parse(annStoreGet(key, '')); return v ?? def; } catch (e) { return def; }
+        }
+
+        function annSeriesKey(bookList) {
+            const b = (bookList || [])[0] || {};
+            return ((b.author || '') + '|' + (b.series || b.title || '')).toLowerCase().trim();
+        }
+
+        function annSelectedBooks() {
+            return books.filter(b => b.selected !== false);
+        }
+
+        function annCurrentTopic() {
+            const sel = document.getElementById('annTopicSelect');
+            const id = sel ? sel.value : '';
+            return annCatalog.find(t => String(t.id) === String(id)) || null;
+        }
+
+        function renderAnnounceCatalog(selectedId) {
+            const sel = document.getElementById('annTopicSelect');
+            if (!sel) return;
+            const prev = selectedId || sel.value;
+            sel.innerHTML = '';
+            annCatalog.forEach(t => {
+                const opt = document.createElement('option');
+                opt.value = String(t.id);
+                opt.textContent = t.title;
+                sel.appendChild(opt);
+            });
+            if (prev && annCatalog.some(t => String(t.id) === String(prev))) sel.value = String(prev);
+        }
+
+        function updateAnnouncementSuggestion() {
+            const info = document.getElementById('annSuggestInfo');
+            const preview = document.getElementById('annPreview');
+            if (!info || !preview) return;
+            preview.value = document.getElementById('bbArea').value || '';
+            const selected = annSelectedBooks();
+            if (!selected.length) { info.textContent = 'Загрузите книгу — тема анонса подберётся по жанрам.'; return; }
+            const genres = annBookGenres(selected);
+            const text = selected.map(b => [b.title, b.series, b.annotation].filter(Boolean).join(' ')).join(' ');
+            const choices = annStoreJson('ann_series_choice', {});
+            const rememberedId = annManualTopicId || choices[annSeriesKey(selected)] || '';
+            const suggestion = suggestAnnouncementTopic(annCatalog, genres, text, rememberedId);
+            if (suggestion) {
+                renderAnnounceCatalog(suggestion.topic.id);
+                info.textContent = (suggestion.remembered
+                    ? 'Тема для этой серии запомнена: '
+                    : 'Предложена тема по жанрам (' + (genres.join(', ') || 'жанр не указан') + '): ')
+                    + '«' + suggestion.topic.title + '». Можно выбрать другую.';
+            }
+        }
+
+        function onAnnounceToggle() {
+            const on = document.getElementById('annEnabled').checked;
+            annStoreSet('ann_enabled', on ? '1' : '0');
+            document.getElementById('announceBody').style.display = on ? 'block' : 'none';
+        }
+
+        function onAnnounceTopicChange() {
+            const topic = annCurrentTopic();
+            if (!topic) return;
+            annManualTopicId = String(topic.id);
+            const selected = annSelectedBooks();
+            if (selected.length) {
+                const choices = annStoreJson('ann_series_choice', {});
+                choices[annSeriesKey(selected)] = String(topic.id);
+                annStoreSet('ann_series_choice', JSON.stringify(choices));
+            }
+            const info = document.getElementById('annSuggestInfo');
+            if (info) info.textContent = 'Выбрана тема: «' + topic.title + '» (запомнено для серии).';
+            if (annPending) {
+                annPending.topicId = String(topic.id);
+                annPending.topicTitle = topic.title;
+                annPending.duplicate = annIsDuplicate(annPending.storageTopicId, topic.id);
+                annSavePending();
+                renderAnnouncePending();
+            }
+        }
+
+        function refreshAnnounceCatalog() {
+            if (window.AndroidBridge && AndroidBridge.fetchTalksCatalog) {
+                status('🔄 Обновляю список тем «Бесед о книгах»…', 'inf');
+                AndroidBridge.fetchTalksCatalog();
+            } else {
+                status('❌ Обновление тем доступно только в приложении Android', 'warn');
+            }
+        }
+
+        window.onTalksCatalog = function (b64) {
+            try {
+                const json = decodeURIComponent(escape(atob(b64)));
+                const scanned = JSON.parse(json);
+                const byId = new Map();
+                ANN_KNOWN_TOPICS.forEach(t => byId.set(String(t.id), t));
+                (scanned || []).forEach(t => {
+                    const id = String(t.id || '');
+                    const title = String(t.title || '').trim();
+                    if (!id || title.length < 4) return;
+                    if (ANN_JUNK_TOPICS.test(title) || ANN_NON_BOOK_TITLE.test(title)) return;
+                    if (!byId.has(id)) byId.set(id, { id, title, genres: [], keywords: [], priority: 0 });
+                });
+                annCatalog = [...byId.values()];
+                annStoreSet('ann_catalog_cache', JSON.stringify(annCatalog));
+                renderAnnounceCatalog();
+                updateAnnouncementSuggestion();
+                status('✅ Тем в каталоге анонсов: ' + annCatalog.length, 'ok');
+            } catch (e) {
+                status('❌ Не удалось разобрать список тем: ' + e.message, 'err');
+            }
+        };
+
+        window.onTalksCatalogError = function (msg) {
+            status('❌ Не удалось обновить темы раздела: ' + msg, 'err');
+        };
+
+        function snapshotAnnouncement(bb) {
+            const enabledEl = document.getElementById('annEnabled');
+            if (!enabledEl || !enabledEl.checked) { annSnapshot = null; return; }
+            const topic = annCurrentTopic();
+            const selected = annSelectedBooks();
+            annSnapshot = {
+                bb: bb || '',
+                topicId: topic ? String(topic.id) : '',
+                topicTitle: topic ? topic.title : '',
+                seriesKey: annSeriesKey(selected),
+                createdAt: Date.now()
+            };
+        }
+
+        function annIsDuplicate(storageTopicId, destTopicId) {
+            const history = annStoreJson('ann_history', []);
+            return history.some(h => String(h.storageTopicId) === String(storageTopicId)
+                && String(h.topicId) === String(destTopicId));
+        }
+
+        function annSavePending() {
+            annStoreSet('ann_pending', annPending ? JSON.stringify(annPending) : '');
+        }
+
+        function renderAnnouncePending() {
+            const box = document.getElementById('annPending');
+            if (!box) return;
+            if (!annPending) { box.style.display = 'none'; return; }
+            box.style.display = 'block';
+            document.getElementById('annPendingText').textContent =
+                'Книга опубликована. Анонс в тему «' + annPending.topicTitle + '» готов — проверьте текст выше и откройте форму. Отправку нажимаете вы сами.';
+            const dupRow = document.getElementById('annDupRow');
+            dupRow.style.display = annPending.duplicate ? 'flex' : 'none';
+            if (!annPending.duplicate) document.getElementById('annDupOverride').checked = false;
+            const preview = document.getElementById('annPreview');
+            if (preview) preview.value = annPending.bb || '';
+            renderAnnounceCatalog(annPending.topicId);
+        }
+
+        function confirmOpenAnnouncement() {
+            if (!annPending) return;
+            if (annPending.duplicate && !document.getElementById('annDupOverride').checked) {
+                status('⚠️ Эта книга уже анонсировалась в выбранную тему. Отметьте подтверждение, если нужен повтор.', 'warn');
+                return;
+            }
+            if (window.AndroidBridge && AndroidBridge.openAnnouncement) {
+                AndroidBridge.openAnnouncement(String(annPending.topicId), annPending.bb);
+                status('📣 Открываю форму анонса в теме «' + annPending.topicTitle + '». Проверьте текст и нажмите отправку.', 'inf');
+            } else {
+                if (window.AndroidBridge && AndroidBridge.copyToClipboard) AndroidBridge.copyToClipboard(annPending.bb);
+                status('❌ Форма анонса доступна только в приложении Android. Анонс скопирован в буфер обмена.', 'warn');
+            }
+        }
+
+        function markAnnouncementDone() {
+            if (!annPending) return;
+            const history = annStoreJson('ann_history', []);
+            history.push({
+                storageTopicId: String(annPending.storageTopicId),
+                topicId: String(annPending.topicId),
+                topicTitle: annPending.topicTitle,
+                at: Date.now()
+            });
+            annStoreSet('ann_history', JSON.stringify(history.slice(-500)));
+            annPending = null;
+            annSavePending();
+            renderAnnouncePending();
+            status('✅ Анонс отмечен как отправленный.', 'ok');
+        }
+
+        function skipAnnouncement() {
+            annPending = null;
+            annSavePending();
+            renderAnnouncePending();
+            status('Анонс пропущен. Книга в Книгохранилище уже опубликована.', 'inf');
+        }
+
+        window.onAnnouncementFormResult = function (ok, msg) {
+            if (ok) {
+                status('📣 Форма анонса открыта, текст вставлен. Проверьте и нажмите отправку на форуме.', 'ok');
+            } else {
+                if (annPending && window.AndroidBridge && AndroidBridge.copyToClipboard) {
+                    AndroidBridge.copyToClipboard(annPending.bb);
+                }
+                status('⚠️ Не удалось вставить анонс в форму (' + (msg || 'форма не найдена') + '). Анонс скопирован в буфер обмена, тема открыта — вставьте вручную. Кнопка «Открыть форму анонса» повторит попытку.', 'warn');
+            }
+        };
+
+        function initAnnouncement() {
+            const cached = annStoreJson('ann_catalog_cache', null);
+            if (Array.isArray(cached) && cached.length) {
+                const byId = new Map();
+                ANN_KNOWN_TOPICS.forEach(t => byId.set(String(t.id), t));
+                cached.forEach(t => { if (t && t.id && !byId.has(String(t.id))) byId.set(String(t.id), t); });
+                annCatalog = [...byId.values()];
+            }
+            renderAnnounceCatalog();
+            const enabled = annStoreGet('ann_enabled', '1') !== '0';
+            const cb = document.getElementById('annEnabled');
+            if (cb) { cb.checked = enabled; onAnnounceToggle(); }
+            annPending = annStoreJson('ann_pending', null);
+            if (annPending && annPending.bb) {
+                renderAnnouncePending();
+                status('📣 Есть неотправленный анонс в тему «' + annPending.topicTitle + '».', 'inf');
+            }
+            updateAnnouncementSuggestion();
+        }
 
         function copyBB() {
             const bb = document.getElementById('bbArea').value;
@@ -2186,13 +2851,49 @@
         }
 
         window.onBookPublished = function (url) {
-            let bb = document.getElementById('bbArea').value;
-            if (bb.includes('"ссылка на Книгохранилище"')) {
-                bb = bb.replace('"ссылка на Книгохранилище"', url);
-                document.getElementById('bbArea').value = bb;
-                copyBB();
-                status('✅ Книга опубликована! Ссылка добавлена в BB-код.', 'ok');
+            const m = String(url || '').match(/showtopic=(\d+)/);
+            if (!m) {
+                status('⚠️ Книга опубликована, но ссылка на тему не распознана: ' + url, 'warn');
+                return;
             }
+            const storageTopicId = m[1];
+            const cleanUrl = 'https://4pda.to/forum/index.php?showtopic=' + storageTopicId;
+            let bb = document.getElementById('bbArea').value;
+            bb = bb.split('"ссылка на Книгохранилище"').join('"' + cleanUrl + '"');
+            document.getElementById('bbArea').value = bb;
+            copyBB();
+            status('✅ Книга опубликована! Ссылка добавлена в BB-код.', 'ok');
+
+            // Полуавтомат анонса: только предложение + подтверждение пользователя.
+            const snap = annSnapshot || null;
+            annSnapshot = null;
+            const enabledEl = document.getElementById('annEnabled');
+            if (!enabledEl || !enabledEl.checked) return;
+            let annBb = (snap && snap.bb) ? snap.bb : bb;
+            annBb = annBb.split('"ссылка на Книгохранилище"').join('"' + cleanUrl + '"');
+            annBb = annBb.split('ссылка на Книгохранилище').join(cleanUrl);
+            const topic = (snap && snap.topicId)
+                ? (annCatalog.find(t => String(t.id) === String(snap.topicId)) || { id: snap.topicId, title: snap.topicTitle })
+                : annCurrentTopic();
+            if (!topic || !topic.id) {
+                status('⚠️ Тема анонса не выбрана — анонс не подготовлен.', 'warn');
+                return;
+            }
+            annPending = {
+                storageTopicId,
+                storageUrl: cleanUrl,
+                bb: annBb,
+                topicId: String(topic.id),
+                topicTitle: topic.title || '',
+                seriesKey: snap ? snap.seriesKey : annSeriesKey(annSelectedBooks()),
+                duplicate: annIsDuplicate(storageTopicId, topic.id),
+                createdAt: Date.now()
+            };
+            annSavePending();
+            renderAnnouncePending();
+            const card = document.getElementById('announceCard');
+            if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            status('📣 Книга опубликована. Подтвердите анонс в тему «' + annPending.topicTitle + '».', 'inf');
         };
 
         async function sendToForum() {
@@ -2337,6 +3038,7 @@
                 bookData.topicTitle = topicTitle;
             }
 
+            snapshotAnnouncement(bb);
             if (window.AndroidBridge && AndroidBridge.sendBookDataToForum) {
                 AndroidBridge.sendBookDataToForum(JSON.stringify(bookData));
             } else if (window.AndroidBridge && AndroidBridge.sendBBCodeToForumWithTitle) {
