@@ -1965,6 +1965,17 @@
             document.getElementById('postUrlInput').value = '';
             const resCard = document.getElementById('parseResultCard');
             if (resCard) resCard.style.display = 'none';
+            // Анонс тоже очищаем: текст, неотправленный анонс и ручной выбор темы.
+            annPending = null;
+            annSnapshot = null;
+            annPreviewEdited = false;
+            annManualTopicId = '';
+            annSavePending();
+            renderAnnouncePending();
+            const annPreview = document.getElementById('annPreview');
+            if (annPreview) annPreview.value = '';
+            const annInfo = document.getElementById('annSuggestInfo');
+            if (annInfo) annInfo.textContent = 'Загрузите книгу — тема анонса подберётся по жанрам.';
             status('✨ Данные очищены', 'inf');
         }
 
