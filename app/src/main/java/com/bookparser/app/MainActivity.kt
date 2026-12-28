@@ -1183,8 +1183,8 @@ class MainActivity : AppCompatActivity() {
                             .replace("&lt;", "<")
                             .replace("&gt;", ">")
                             .replace("&nbsp;", " ")
-                            .replace(Regex("&#(\d+);")) { r -> r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: "" }
-                            .replace(Regex("\s+"), " ")
+                            .replace(Regex("&#(\\d+);")) { r -> r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: "" }
+                            .replace(Regex("\\s+"), " ")
                             .trim()
                         if (title.length < 4 || byId.containsKey(id)) continue
                         if (title.lowercase().contains("новинки книгохранилища")) continue
