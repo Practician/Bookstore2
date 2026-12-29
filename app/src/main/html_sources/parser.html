@@ -837,6 +837,16 @@
             </div>
         </div>
 
+
+        <!-- Update available -->
+        <div id="updateBanner" style="display:none; margin:0 16px 12px; padding:12px 14px; border-radius:12px; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.35);">
+            <div id="updateBannerText" style="font-weight:600; margin-bottom:8px;"></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-success" style="flex:1; min-width:140px;" onclick="openUpdateDownload()">⬇️ Скачать обновление</button>
+                <button class="btn btn-info" onclick="dismissUpdate()">Позже</button>
+            </div>
+        </div>
+
         <!-- Search Results -->
         <div id="searchResultsSection" class="search-results-section">
             <h3 style="font-size: 14px; color: #606770; font-weight: 600; margin: 0 0 10px; text-transform: uppercase;">
@@ -935,6 +945,7 @@
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                     <button class="btn btn-info" onclick="searchTalksMentions(true)">🔍 Где публиковалась в «Беседах»</button>
+                    <button class="btn btn-info" onclick="checkForUpdate(true)">🔄 Проверить обновления</button>
                 </div>
                 <div id="annTalksFound" style="margin:8px 0;"></div>
                 <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
@@ -1166,6 +1177,7 @@
             input.addEventListener('change', e => handleFiles(e.target.files));
 
             initAnnouncement();
+            setTimeout(() => checkForUpdate(false), 1500);
             setTimeout(() => {
                 const bs = document.getElementById('bridgeStatus');
                 if (window.AndroidBridge) {
@@ -2878,6 +2890,68 @@ const GENRE_PARENTS = {
             return sr + ' ' + (rStart === rEnd ? String(rStart) : rStart + '-' + rEnd);
         }
 
+
+        // === Проверка обновлений программы (GitHub releases) ===
+        const APP_VERSION_FALLBACK = '3.1';
+        let updateDownloadUrl = '';
+        let updateLatestVersion = '';
+        function appVersion() {
+            try {
+                if (window.AndroidBridge && AndroidBridge.getAppVersion) {
+                    const v = AndroidBridge.getAppVersion();
+                    if (v) return String(v);
+                }
+            } catch (e) {}
+            return APP_VERSION_FALLBACK;
+        }
+        function compareVersions(a, b) {
+            const pa = String(a).replace(/^v/i, '').split('.').map(x => parseInt(x, 10) || 0);
+            const pb = String(b).replace(/^v/i, '').split('.').map(x => parseInt(x, 10) || 0);
+            for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+                const d = (pa[i] || 0) - (pb[i] || 0);
+                if (d) return d;
+            }
+            return 0;
+        }
+        function openUpdateDownload() {
+            if (!updateDownloadUrl) return;
+            if (window.AndroidBridge && AndroidBridge.openExternalUrl) AndroidBridge.openExternalUrl(updateDownloadUrl);
+            else window.open(updateDownloadUrl, '_blank');
+        }
+        function dismissUpdate() {
+            if (updateLatestVersion) annStoreSet('update_dismissed_version', updateLatestVersion);
+            const el = document.getElementById('updateBanner');
+            if (el) el.style.display = 'none';
+        }
+        async function checkForUpdate(force) {
+            try {
+                const now = Date.now();
+                if (!force) {
+                    const last = parseInt(annStoreGet('update_last_check', '0'), 10) || 0;
+                    if (now - last < 24 * 3600 * 1000) return; // не чаще раза в сутки
+                }
+                annStoreSet('update_last_check', String(now));
+                const resp = await fetch('https://api.github.com/repos/Practician/Bookstore2/releases/latest',
+                    { headers: { 'Accept': 'application/vnd.github+json' } });
+                if (!resp.ok) return;
+                const rel = await resp.json();
+                const latest = String(rel.tag_name || '').replace(/^v/i, '');
+                if (!latest || compareVersions(latest, appVersion()) <= 0) {
+                    if (force) status('✅ Установлена последняя версия ' + appVersion(), 'ok');
+                    return;
+                }
+                if (!force && annStoreGet('update_dismissed_version', '') === latest) return;
+                const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name || ''));
+                updateDownloadUrl = (apk && apk.browser_download_url) || rel.html_url || '';
+                updateLatestVersion = latest;
+                const text = document.getElementById('updateBannerText');
+                if (text) text.textContent = '🔄 Доступна новая версия Bookstore2 ' + latest +
+                    ' (у вас ' + appVersion() + '). Обновиться?';
+                const el = document.getElementById('updateBanner');
+                if (el) el.style.display = 'block';
+            } catch (e) { /* нет сети — молча пропускаем */ }
+        }
+
         // Автопоиск в «Беседах о книгах»: где эта книга/серия уже
         // публиковалась (прежние анонсы). Запускается при добавлении книги
         // вместе с поиском в Книгохранилище, основной флоу не блокирует.
@@ -2910,40 +2984,54 @@ const GENRE_PARENTS = {
             if (!box) return;
             let list = [];
             try { list = JSON.parse(decodeURIComponent(escape(atob(b64)))); } catch (e) {}
-            const selected = annSelectedBooks();
-            const b = selected[0] || {};
-            const words = annNormKey((b.series || b.title || '') + ' ' + (b.author || ''))
-                .split(' ').filter(w => w.length > 2);
-            list = (list || []).filter(t => t && t.id
-                && !ANN_JUNK_TOPICS.test(t.title || '') && !ANN_NON_BOOK_TITLE.test(t.title || ''));
-            list.sort((x, y) => {
-                const score = t => words.filter(w => annNormKey(t.title).includes(w)).length;
-                return score(y) - score(x);
-            });
-            list = list.slice(0, 10);
-            if (!list.length) {
+            const b = (annSelectedBooks()[0] || currentBook || {});
+            const authorTokens = buildAuthorTokens(b.author || '');
+            const titleTokens = tokenize(b.title || '');
+            const seriesTokens = tokenize(b.series || '');
+            // Совпадение считаем тем же scoreTopic, что и поиск в
+            // Книгохранилище, но требуем попадание по названию/серии:
+            // мусор вида «С наступающим Новым Годом!» и «(21)» отсекается.
+            const scored = (list || [])
+                .filter(t => t && t.id
+                    && !ANN_JUNK_TOPICS.test(t.title || '') && !ANN_NON_BOOK_TITLE.test(t.title || ''))
+                .map(t => {
+                    const normTitle = ' ' + annNormKey(t.title) + ' ';
+                    const hit = titleTokens.concat(seriesTokens)
+                        .some(tok => tok.length > 2 && normTitle.includes(tok));
+                    return { ...t, hit, score: scoreTopic(t.title, authorTokens, titleTokens, seriesTokens) };
+                })
+                .filter(t => t.hit && t.score >= 3)
+                .sort((x, y) => y.score - x.score)
+                .slice(0, 5);
+            if (!scored.length) {
                 box.innerHTML = 'ℹ️ В «Беседах о книгах» прежних публикаций этой книги/серии не нашлось.';
                 return;
             }
             box.innerHTML = '';
-            const head = document.createElement('div');
-            head.textContent = '📌 Уже публиковалась в «Беседах» (' + list.length + '):';
+            const head = document.createElement('h3');
+            head.style.cssText = 'font-size:14px; color:#606770; font-weight:600; margin:0 0 10px; text-transform:uppercase;';
+            head.textContent = '💬 Найдено в Беседах';
             box.appendChild(head);
-            list.forEach(t => {
-                const row = document.createElement('div');
-                row.style.cssText = 'display:flex; gap:8px; align-items:center; margin:4px 0; flex-wrap:wrap;';
-                const link = document.createElement('a');
-                link.href = 'https://4pda.to/forum/index.php?showtopic=' + t.id;
-                link.textContent = t.title;
-                link.onclick = (ev) => {
-                    ev.preventDefault();
-                    if (window.AndroidBridge && AndroidBridge.openForumUrl) AndroidBridge.openForumUrl(link.href);
-                    else window.open(link.href, '_blank');
-                };
-                const pick = document.createElement('button');
-                pick.className = 'btn btn-info';
-                pick.textContent = 'Выбрать для анонса';
-                pick.onclick = () => {
+            scored.forEach(t => {
+                const url = 'https://4pda.to/forum/index.php?showtopic=' + t.id;
+                const card = document.createElement('div');
+                card.className = 'search-result-card';
+                card.innerHTML = `
+                    <div class="search-result-info">
+                        <div class="search-result-title">${esc(t.title)}</div>
+                        <div class="search-result-url" title="${esc(url)}">${esc(url)}</div>
+                        <div class="search-result-score">Совпадение: ${t.score}</div>
+                    </div>
+                    <div class="search-result-actions">
+                        <a href="javascript:void(0)" class="search-result-copy-btn" title="Копировать ссылку">📋</a>
+                        <a href="javascript:void(0)" class="search-result-btn">Открыть</a>
+                        <a href="javascript:void(0)" class="search-result-btn" title="Выбрать эту тему для анонса">Выбрать</a>
+                    </div>
+                `;
+                const btns = card.querySelectorAll('a');
+                btns[0].onclick = () => copySearchUrl(url, btns[0]);
+                btns[1].onclick = () => openForumTopic(url);
+                btns[2].onclick = () => {
                     if (!annCatalog.some(c => String(c.id) === String(t.id))) {
                         annCatalog.push({ id: String(t.id), title: String(t.title).trim(), genres: [], keywords: [], priority: 0 });
                         annStoreSet('ann_catalog_cache', JSON.stringify(annCatalog));
@@ -2952,9 +3040,7 @@ const GENRE_PARENTS = {
                     onAnnounceTopicChange();
                     status('✅ Тема анонса выбрана: «' + t.title + '».', 'ok');
                 };
-                row.appendChild(link);
-                row.appendChild(pick);
-                box.appendChild(row);
+                box.appendChild(card);
             });
         };
         window.onTalksMentionsError = function (msg) {
