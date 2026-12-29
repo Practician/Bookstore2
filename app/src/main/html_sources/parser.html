@@ -2240,14 +2240,7 @@
 
                 const seenAnnot = new Set();
                 g.items.forEach((b, idx) => {
-                    const annotRaw = (b.annotation || '').trim()
-                        .replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
-                        .replace(/https?:\/\/\S+/gi, '')
-                        .replace(/\bwww\.\S+/gi, '')
-                        .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '')
-                        .replace(/[ \t]{2,}/g, ' ')
-                        .replace(/\n{3,}/g, '\n\n')
-                        .trim();
+                    const annotRaw = annCleanAnnotation(b.annotation || '');
                     const annotKey = annotRaw.toLowerCase().replace(/\s+/g, ' ').substring(0, 120);
                     if (!annotRaw || seenAnnot.has(annotKey)) return;
                     seenAnnot.add(annotKey);
@@ -2876,6 +2869,33 @@ const GENRE_PARENTS = {
                 return annCollapseSeriesRepeat(t, sr, n);
             }
             return annCollapseSeriesRepeat(t + '. ' + frag, sr, n);
+        }
+        // Чистка аннотации для анонса/публикации: вырезать ссылки и
+        // вводные фразы вида «Первый том здесь: <ссылка>», «Читать на
+        // Author.Today», оставшиеся после удаления самой ссылки.
+        // Фраза вырезается вместе с остатком служебной части, но не
+        // трогает обычный текст: требуется «здесь/тут/по ссылке» или
+        // ссылка сразу после фразы, «первый том вышел...» сохраняется.
+        function annCleanAnnotation(text) {
+            let out = String(text || '');
+            const intro = '(?:первый|1\\s*[-–—]?\\s*й|предыдущий|второй|следующий|предыдущие|первые)\\s+том(?:а|ы)?';
+            const here = '(?:здесь|тут|по\\s+ссылке|на\\s+\\S+)';
+            // «Первый том здесь: https://...» / «Читать здесь: ссылка»
+            out = out.replace(new RegExp('(^|[\\n.!?]\\s*)(?:' + intro + '\\s+' + here + '|читать\\s+' + here + '|ссылка\\s+на\\s+(?:первый\\s+том|книгу|продолжение))\\s*[:.\\-—]?\\s*(?:https?:\\/\\/\\S+|www\\.\\S+|ссылка)?', 'gi'), '$1');
+            // «Первый том: https://...» — фраза только со ссылкой следом
+            out = out.replace(new RegExp('(^|[\\n.!?]\\s*)' + intro + '\\s*[:.\\-—]\\s*(?:https?:\\/\\/\\S+|www\\.\\S+)', 'gi'), '$1');
+            // Сами ссылки и домены
+            out = out.replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
+                .replace(/https?:\/\/\S+/gi, '')
+                .replace(/\bwww\.\S+/gi, '')
+                .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '');
+            // Остатки после вырезания ссылки: «Первый том здесь:»,
+            // «Читать на :», «Читать здесь» в начале/после предложения
+            out = out.replace(new RegExp('(^|[\\n.!?]\\s*)(?:' + intro + '\\s+(?:здесь|тут|по\\s+ссылке)|читать\\s+(?:здесь|тут|на\\s*[:.\\-—]?|по\\s+ссылке))\\s*[:.\\-—]?\\s*', 'gi'), '$1');
+            return out.replace(/[ \t]{2,}/g, ' ')
+                .replace(/\n{3,}/g, '\n\n')
+                .replace(/^[\s:.\-—]+/, '')
+                .trim();
         }
         // «Серия + диапазон» с проверкой номера, уже стоящего в названии:
         // «Арт 1» + «1-4» даёт «Арт 1-4», а не «Арт 1 1-4»; старый

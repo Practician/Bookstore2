@@ -448,17 +448,24 @@ class WebDomAutomation(private val webView: WebView) {
                             return m.indexOf(num + '.') !== -1 ? m : m.replace(/\s+$/, '') + ' ' + num + '. ' + (bookTitle || series);
                         });
                     }
+                    // Ссылки и вводные фразы «Первый том здесь: <ссылка>»,
+                    // «Читать на Author.Today» вырезаем на уровне фразы, а
+                    // не всей строки: аннотация часто идёт одной строкой, и
+                    // фильтр по строкам сносил бы её целиком либо оставлял
+                    // фразу без ссылки.
+                    var introRe = '(?:первый|1\\s*[-–—]?\\s*й|предыдущий|второй|следующий|предыдущие|первые)\\s+том(?:а|ы)?';
+                    var hereRe = '(?:здесь|тут|по\\s+ссылке|на\\s+\\S+)';
                     var annotClean = annot ? annot.trim()
+                        .replace(new RegExp('(^|[\\n.!?]\\s*)(?:' + introRe + '\\s+' + hereRe + '|читать\\s+' + hereRe + '|ссылка\\s+на\\s+(?:первый\\s+том|книгу|продолжение))\\s*[:.\\-—]?\\s*(?:https?:\\/\\/\\S+|www\\.\\S+|ссылка)?', 'gi'), '$1')
+                        .replace(new RegExp('(^|[\\n.!?]\\s*)' + introRe + '\\s*[:.\\-—]\\s*(?:https?:\\/\\/\\S+|www\\.\\S+)', 'gi'), '$1')
                         .replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
                         .replace(/https?:\/\/\S+/gi, '')
                         .replace(/\bwww\.\S+/gi, '')
                         .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '')
-                        .split('\n').filter(function(l) {
-                            return !/(первый|предыдущий|второй|следующий)\s+том/i.test(l)
-                                && !/читать\s+(на|здесь|тут)/i.test(l);
-                        }).join('\n')
+                        .replace(new RegExp('(^|[\\n.!?]\\s*)(?:' + introRe + '\\s+(?:здесь|тут|по\\s+ссылке)|читать\\s+(?:здесь|тут|на\\s*[:.\\-—]?|по\\s+ссылке))\\s*[:.\\-—]?\\s*', 'gi'), '$1')
                         .replace(/[ \t]{2,}/g, ' ')
                         .replace(/\n{3,}/g, '\n\n')
+                        .replace(/^[\s:.\-—]+/, '')
                         .trim() : '';
                     var stripLinks = function(s) {
                         return s.replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
