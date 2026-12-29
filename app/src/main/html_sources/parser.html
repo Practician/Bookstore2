@@ -715,11 +715,22 @@
         <div class="header-buttons" style="display:flex; flex-direction:column; gap:6px;">
             <button class="btn-translate-nav" onclick="AndroidBridge.openTranslator()">🌐 Переводчик</button>
             <button class="btn-translate-nav" onclick="AndroidBridge.openSearchTab('')" style="background: linear-gradient(135deg, #0ea5e9, #3b82f6);">🔍 Поиск книг</button>
+            <button class="btn-translate-nav" id="updateBtn" onclick="checkForUpdate(true)" style="background: linear-gradient(135deg, #059669, #10b981);">🔄 Обновить приложение</button>
         </div>
     </div>
 
     <!-- STATUS -->
     <div id="status" class="spill"></div>
+
+        <!-- Update available -->
+        <div id="updateBanner" style="display:none; margin:0 16px 12px; padding:12px 14px; border-radius:12px; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.35);">
+            <div id="updateBannerText" style="font-weight:600; margin-bottom:8px;"></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-success" style="flex:1; min-width:140px;" onclick="openUpdateDownload()">⬇️ Скачать обновление</button>
+                <button class="btn btn-info" onclick="dismissUpdate()">Позже</button>
+            </div>
+        </div>
+
 
     <!-- ═══ AUTH BLOCK ═══ -->
     <div id="authBlock" class="auth-block">
@@ -838,20 +849,18 @@
         </div>
 
 
-        <!-- Update available -->
-        <div id="updateBanner" style="display:none; margin:0 16px 12px; padding:12px 14px; border-radius:12px; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.35);">
-            <div id="updateBannerText" style="font-weight:600; margin-bottom:8px;"></div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button class="btn btn-success" style="flex:1; min-width:140px;" onclick="openUpdateDownload()">⬇️ Скачать обновление</button>
-                <button class="btn btn-info" onclick="dismissUpdate()">Позже</button>
-            </div>
-        </div>
-
         <!-- Search Results -->
         <div id="searchResultsSection" class="search-results-section">
             <h3 style="font-size: 14px; color: #606770; font-weight: 600; margin: 0 0 10px; text-transform: uppercase;">
                 📚 Найдено в Книгохранилище</h3>
             <div id="searchResultsContainer"></div>
+        </div>
+
+        <!-- Talks search results: right under storage results, same place -->
+        <div id="talksResultsSection" class="search-results-section">
+            <h3 style="font-size: 14px; color: #606770; font-weight: 600; margin: 0 0 10px; text-transform: uppercase;">
+                💬 Найдено в Беседах</h3>
+            <div id="annTalksFound"></div>
         </div>
 
         <div style="margin:0 12px 16px">
@@ -945,9 +954,7 @@
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                     <button class="btn btn-info" onclick="searchTalksMentions(true)">🔍 Где публиковалась в «Беседах»</button>
-                    <button class="btn btn-info" onclick="checkForUpdate(true)">🔄 Проверить обновления</button>
                 </div>
-                <div id="annTalksFound" style="margin:8px 0;"></div>
                 <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
                 <div style="margin-top:10px;">
                     <div style="opacity:.85; margin-bottom:6px;">Продолжение серии: программа найдёт тему серии в Книгохранилище по фамилии и серии, откроет правку первого поста с файлом и обложкой, затем соберётся анонс.</div>
@@ -1177,6 +1184,8 @@
             input.addEventListener('change', e => handleFiles(e.target.files));
 
             initAnnouncement();
+            const ub = document.getElementById('updateBtn');
+            if (ub) ub.textContent = '🔄 Обновить приложение (v' + appVersion() + ')';
             setTimeout(() => checkForUpdate(false), 1500);
             setTimeout(() => {
                 const bs = document.getElementById('bridgeStatus');
@@ -1995,6 +2004,11 @@
             document.getElementById('seriesCard').style.display = 'none';
             document.getElementById('fileInput').value = '';
             document.getElementById('searchResultsSection').classList.remove('show');
+            const talksSection = document.getElementById('talksResultsSection');
+            if (talksSection) talksSection.classList.remove('show');
+            const talksBox = document.getElementById('annTalksFound');
+            if (talksBox) talksBox.innerHTML = '';
+            annTalksQuery = '';
             document.getElementById('searchQueryInput').value = '';
             document.getElementById('postUrlInput').value = '';
             const resCard = document.getElementById('parseResultCard');
@@ -2892,7 +2906,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '3.1';
+        const APP_VERSION_FALLBACK = '3.2';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         function appVersion() {
@@ -2924,6 +2938,7 @@ const GENRE_PARENTS = {
             if (el) el.style.display = 'none';
         }
         async function checkForUpdate(force) {
+            if (force) status('🔍 Проверяю обновления…', 'ok');
             try {
                 const now = Date.now();
                 if (!force) {
@@ -2933,7 +2948,7 @@ const GENRE_PARENTS = {
                 annStoreSet('update_last_check', String(now));
                 const resp = await fetch('https://api.github.com/repos/Practician/Bookstore2/releases/latest',
                     { headers: { 'Accept': 'application/vnd.github+json' } });
-                if (!resp.ok) return;
+                if (!resp.ok) { if (force) status('⚠️ Не удалось проверить обновления (GitHub недоступен)', 'warn'); return; }
                 const rel = await resp.json();
                 const latest = String(rel.tag_name || '').replace(/^v/i, '');
                 if (!latest || compareVersions(latest, appVersion()) <= 0) {
@@ -2949,7 +2964,7 @@ const GENRE_PARENTS = {
                     ' (у вас ' + appVersion() + '). Обновиться?';
                 const el = document.getElementById('updateBanner');
                 if (el) el.style.display = 'block';
-            } catch (e) { /* нет сети — молча пропускаем */ }
+            } catch (e) { if (force) status('⚠️ Не удалось проверить обновления (нет сети)', 'warn'); }
         }
 
         // Автопоиск в «Беседах о книгах»: где эта книга/серия уже
@@ -2969,19 +2984,24 @@ const GENRE_PARENTS = {
         function searchTalksMentions(force) {
             const query = annTalksSearchQuery();
             const box = document.getElementById('annTalksFound');
+            const section = document.getElementById('talksResultsSection');
             if (!query) { if (force) status('❌ Сначала загрузите книгу', 'err'); return; }
             if (!force && query === annTalksQuery) return; // уже искали эту книгу
+            if (section) section.classList.add('show');
             if (!(window.AndroidBridge && AndroidBridge.findTalksMentions)) {
+                if (box) box.innerHTML = '⚠️ Поиск в «Беседах» доступен только в приложении Android.';
                 if (force) status('❌ Поиск в «Беседах» доступен только в приложении Android', 'warn');
                 return;
             }
             annTalksQuery = query;
-            if (box) box.innerHTML = '🔍 Ищу в «Беседах о книгах», где публиковалась: ' + query + '…';
+            if (box) box.innerHTML = '🔍 Ищу в «Беседах о книгах», где публиковалась: ' + esc(query) + '…';
             AndroidBridge.findTalksMentions(query);
         }
         window.onTalksMentions = function (b64) {
             const box = document.getElementById('annTalksFound');
             if (!box) return;
+            const section = document.getElementById('talksResultsSection');
+            if (section) section.classList.add('show');
             let list = [];
             try { list = JSON.parse(decodeURIComponent(escape(atob(b64)))); } catch (e) {}
             const b = (annSelectedBooks()[0] || currentBook || {});
@@ -3008,10 +3028,6 @@ const GENRE_PARENTS = {
                 return;
             }
             box.innerHTML = '';
-            const head = document.createElement('h3');
-            head.style.cssText = 'font-size:14px; color:#606770; font-weight:600; margin:0 0 10px; text-transform:uppercase;';
-            head.textContent = '💬 Найдено в Беседах';
-            box.appendChild(head);
             scored.forEach(t => {
                 const url = 'https://4pda.to/forum/index.php?showtopic=' + t.id;
                 const card = document.createElement('div');
@@ -3045,6 +3061,8 @@ const GENRE_PARENTS = {
         };
         window.onTalksMentionsError = function (msg) {
             const box = document.getElementById('annTalksFound');
+            const section = document.getElementById('talksResultsSection');
+            if (section) section.classList.add('show');
             if (box) box.innerHTML = '⚠️ Не удалось поискать в «Беседах»: ' + msg;
             annTalksQuery = ''; // можно повторить кнопкой
         };
