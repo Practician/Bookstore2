@@ -930,6 +930,7 @@
                 <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                     <select id="annTopicSelect" onchange="onAnnounceTopicChange()" style="flex:1; min-width:200px; padding:10px; border-radius:8px;"></select>
                     <button class="btn btn-info" onclick="refreshAnnounceCatalog()">🔄 Темы раздела</button>
+                    <button class="btn btn-info" onclick="searchWhatWeRead()">🔍 Поиск: Что читаем</button>
                 </div>
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
                 <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
@@ -2772,6 +2773,47 @@ const GENRE_PARENTS = {
 
         window.onTalksCatalogError = function (msg) {
             status('❌ Не удалось обновить темы раздела: ' + msg, 'err');
+        };
+
+        // Поиск темы «Что читаем» в «Беседах»: её нет в зашитом каталоге,
+        // а тихая тема может не попасть в скан первых страниц раздела.
+        function searchWhatWeRead() {
+            const existing = annCatalog.find(t => /что\s+читаем/i.test(t.title || ''));
+            if (existing) {
+                renderAnnounceCatalog(existing.id);
+                onAnnounceTopicChange();
+                status('✅ Тема уже в каталоге: «' + existing.title + '» — выбрана для анонса.', 'ok');
+                return;
+            }
+            if (window.AndroidBridge && AndroidBridge.findTalksTopic) {
+                status('🔍 Ищу в «Беседах о книгах» тему «Что читаем»…', 'inf');
+                AndroidBridge.findTalksTopic('Что читаем');
+            } else {
+                status('❌ Поиск темы доступен только в приложении Android', 'warn');
+            }
+        }
+
+        window.onTalksSearch = function (b64) {
+            let list = [];
+            try { list = JSON.parse(decodeURIComponent(escape(atob(b64)))); } catch (e) {}
+            const found = (list || []).filter(t => t && t.id && /что\s+читаем/i.test(t.title || ''));
+            if (!found.length) {
+                status('⚠️ Тема «Что читаем» в «Беседах» не нашлась. Попробуйте «🔄 Темы раздела».', 'warn');
+                return;
+            }
+            found.forEach(t => {
+                if (!annCatalog.some(c => String(c.id) === String(t.id))) {
+                    annCatalog.push({ id: String(t.id), title: String(t.title).trim(), genres: [], keywords: [], priority: 0 });
+                }
+            });
+            annStoreSet('ann_catalog_cache', JSON.stringify(annCatalog));
+            renderAnnounceCatalog(found[0].id);
+            onAnnounceTopicChange();
+            status('✅ Нашлась и выбрана тема: «' + found[0].title + '».', 'ok');
+        };
+
+        window.onTalksSearchError = function (msg) {
+            status('❌ Не удалось найти тему «Что читаем»: ' + msg, 'err');
         };
 
         function onAnnouncePreviewEdit() {

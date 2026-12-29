@@ -1071,9 +1071,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         /**
-         * Scan the «Беседы о книгах» (forum 76) topic list the same way
-         * 4pda-Digest-Bookstore does (last-post order, first pages) and
-         * return [{id, title}] to the parser as base64 JSON.
+         * Scan ALL «Беседы о книгах» (forum 76) topics the same way
+         * 4pda-Digest-Bookstore does (last-post order), but every page
+         * (up to 20 pages / ~600 topics, prune_day=1000 so quiet topics
+         * are included too) and return [{id, title}] as base64 JSON.
          */
         @android.webkit.JavascriptInterface
         fun fetchTalksCatalog() {
@@ -1087,10 +1088,10 @@ class MainActivity : AppCompatActivity() {
                         """<a[^>]+href="[^"]*showtopic=(\d+)[^"]*"[^>]*>(.*?)</a>""",
                         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
                     )
-                    for (page in 0 until 3) {
+                    for (page in 0 until 20) {
                         val st = if (page == 0) "" else "&st=" + (page * 30)
                         val url = "https://4pda.to/forum/index.php?showforum=76" +
-                            "&sort_key=last_post&sort_by=Z-A&topicfilter=all&prune_day=100" + st
+                            "&sort_key=last_post&sort_by=Z-A&topicfilter=all&prune_day=1000" + st
                         val request = okhttp3.Request.Builder().url(url)
                             .header("User-Agent", MOBILE_UA)
                             .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
@@ -1199,6 +1200,65 @@ class MainActivity : AppCompatActivity() {
                     AppLogger.e(TAG, "findStorageTopic failed: ${e.message}")
                     val msg = (e.message ?: "ошибка сети").escapeJs()
                     runOnUiThread { parserCallback("if(window.onStorageTopicsError) window.onStorageTopicsError('$msg');") }
+                }
+            }
+        }
+
+        /**
+         * Search topics in «Беседы о книгах» (forum 76) by query, e.g.
+         * «Что читаем». Same forum search as findStorageTopic, other forum.
+         * Returns [{id, title}] base64 JSON to window.onTalksSearch.
+         */
+        @android.webkit.JavascriptInterface
+        fun findTalksTopic(query: String) {
+            val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
+            val savedCookies = getSavedCookies() ?: ""
+            val allCookies = if (cmCookies.length >= savedCookies.length) cmCookies else savedCookies
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val encoded = java.net.URLEncoder.encode(query, "windows-1251")
+                    val url = "https://4pda.to/forum/index.php?act=search&source=all&result=topics&no_top=1&forums%5B%5D=76&query=" + encoded
+                    val request = okhttp3.Request.Builder().url(url)
+                        .header("User-Agent", MOBILE_UA)
+                        .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
+                        .build()
+                    val html = sharedHttpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) throw Exception("HTTP " + response.code)
+                        String(response.body?.bytes() ?: ByteArray(0), charset("windows-1251"))
+                    }
+                    val byId = linkedMapOf<String, String>()
+                    val anchorRe = Regex(
+                        """<a[^>]+href="[^"]*showtopic=(\d+)[^"]*"[^>]*>(.*?)</a>""",
+                        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+                    )
+                    for (m in anchorRe.findAll(html)) {
+                        val hrefPart = m.value.substringBefore(">")
+                        if (Regex("[&?](p|pid|act|view=findpost)=", RegexOption.IGNORE_CASE).containsMatchIn(hrefPart)) continue
+                        val id = m.groupValues[1]
+                        val title = m.groupValues[2]
+                            .replace(Regex("<[^>]+>"), "")
+                            .replace("&quot;", "\"")
+                            .replace("&amp;", "&")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&nbsp;", " ")
+                            .replace(Regex("&#(\\d+);")) { r ->
+                                r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+                            }
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                        if (title.length < 4 || byId.containsKey(id)) continue
+                        byId[id] = title
+                        if (byId.size >= 20) break
+                    }
+                    val arr = org.json.JSONArray()
+                    for ((id, title) in byId) arr.put(JSONObject().apply { put("id", id); put("title", title) })
+                    val b64 = android.util.Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                    runOnUiThread { parserCallback("if(window.onTalksSearch) window.onTalksSearch('$b64');") }
+                } catch (e: Exception) {
+                    AppLogger.e(TAG, "findTalksTopic failed: ${e.message}")
+                    val msg = (e.message ?: "ошибка сети").escapeJs()
+                    runOnUiThread { parserCallback("if(window.onTalksSearchError) window.onTalksSearchError('$msg');") }
                 }
             }
         }
