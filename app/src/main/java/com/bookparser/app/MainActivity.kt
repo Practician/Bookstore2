@@ -78,6 +78,13 @@ class MainActivity : AppCompatActivity() {
     private var pendingEditCoverNames: List<String> = emptyList()
     private var pendingEditBookNames: List<String> = emptyList()
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+
+    // In-app update: APK downloaded into cache, then handed to the
+    // system installer; pendingInstallApk survives the trip to the
+    // "install unknown apps" settings screen.
+    @Volatile private var updateDownloading = false
+    private var pendingInstallApk: java.io.File? = null
+    private var awaitingInstallPermission = false
     
     // Staged book files — filled one-by-one via stageBookFile bridge calls
     private val stagedBookFiles = mutableListOf<Triple<String, String, String>>() // (name, base64, mime)
@@ -763,6 +770,24 @@ class MainActivity : AppCompatActivity() {
                     )
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, "Не удалось открыть ссылку", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+
+        @android.webkit.JavascriptInterface
+        fun downloadUpdate(url: String, version: String) {
+            downloadAndInstallUpdate(url, version)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun installDownloadedUpdate() {
+            runOnUiThread {
+                val apk = pendingInstallApk
+                if (apk != null && apk.exists() && apk.length() > 0) {
+                    installApk(apk)
+                } else {
+                    parserCallback("if (window.onUpdateDownloadError) onUpdateDownloadError('Скачанный файл обновления не найден, скачайте ещё раз');")
                 }
             }
         }
@@ -2476,6 +2501,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::webViewParser.isInitialized) syncAuthState()
+        // Back from "install unknown apps" settings: if the user allowed
+        // installs from this app, continue straight to the installer.
+        if (awaitingInstallPermission && packageManager.canRequestPackageInstalls()) {
+            awaitingInstallPermission = false
+            pendingInstallApk?.takeIf { it.exists() && it.length() > 0 }?.let { installApk(it) }
+        }
     }
 
     private fun showTranslatorWebView() {
@@ -2963,6 +2994,114 @@ class MainActivity : AppCompatActivity() {
         if (cleaned.isEmpty()) return name
         
         return "$cleaned$ext"
+    }
+
+
+    /**
+     * Downloads the update APK from the GitHub release asset straight into
+     * the app cache (no browser, no Downloads folder) with progress
+     * callbacks to the parser page, then opens the system installer.
+     * Only this repo's release assets are accepted.
+     */
+    private fun downloadAndInstallUpdate(url: String, version: String) {
+        if (updateDownloading) return
+        if (!url.startsWith("https://github.com/Practician/Bookstore2/releases/download/")) {
+            parserCallback("if (window.onUpdateDownloadError) onUpdateDownloadError('Неожиданная ссылка обновления');")
+            return
+        }
+        updateDownloading = true
+        val safeVersion = version.filter { it.isDigit() || it == '.' }.ifBlank { "new" }
+        lifecycleScope.launch(Dispatchers.IO) {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
+                // Drop stale APKs from earlier versions.
+                dir.listFiles()?.forEach { if (it.name.endsWith(".apk")) it.delete() }
+                val outFile = java.io.File(dir, "Bookstore2-$safeVersion.apk")
+                val tmpFile = java.io.File(dir, "Bookstore2-$safeVersion.apk.part")
+                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Bookstore2-Android")
+                    setRequestProperty("Accept", "application/octet-stream")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) throw java.io.IOException("HTTP $code")
+                val total = conn.contentLengthLong
+                var done = 0L
+                var lastPct = -1
+                var lastAt = 0L
+                conn.inputStream.use { input ->
+                    java.io.FileOutputStream(tmpFile).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            val pct = if (total > 0) (done * 100 / total).toInt() else -1
+                            val now = System.currentTimeMillis()
+                            if (pct != lastPct || now - lastAt > 300) {
+                                lastPct = pct; lastAt = now
+                                parserCallback("if (window.onUpdateDownloadProgress) onUpdateDownloadProgress($pct, $done, $total);")
+                            }
+                        }
+                    }
+                }
+                if (total > 0 && done != total) throw java.io.IOException("Скачано $done из $total байт")
+                if (done < 500_000) throw java.io.IOException("Файл подозрительно мал ($done байт)")
+                // APK is a zip: check the magic so an HTML error page
+                // never reaches the installer.
+                val magic = ByteArray(2)
+                java.io.FileInputStream(tmpFile).use { it.read(magic) }
+                if (magic[0] != 'P'.code.toByte() || magic[1] != 'K'.code.toByte()) {
+                    throw java.io.IOException("Скачанный файл не является APK")
+                }
+                if (outFile.exists()) outFile.delete()
+                if (!tmpFile.renameTo(outFile)) throw java.io.IOException("Не удалось сохранить файл обновления")
+                pendingInstallApk = outFile
+                parserCallback("if (window.onUpdateDownloadDone) onUpdateDownloadDone();")
+                withContext(Dispatchers.Main) { installApk(outFile) }
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Update download failed: ${e.message}")
+                val msg = (e.message ?: "ошибка сети").replace("'", " ")
+                parserCallback("if (window.onUpdateDownloadError) onUpdateDownloadError('Не удалось скачать обновление: $msg');")
+            } finally {
+                conn?.disconnect()
+                updateDownloading = false
+            }
+        }
+    }
+
+    /** Hands the downloaded APK to the system installer. */
+    private fun installApk(apk: java.io.File) {
+        try {
+            if (!packageManager.canRequestPackageInstalls()) {
+                // First time: Android requires the user to allow installs
+                // from this app. Send them to that exact settings screen;
+                // onResume continues to the installer when they return.
+                awaitingInstallPermission = true
+                parserCallback("if (window.onUpdateInstallPermissionNeeded) onUpdateInstallPermissionNeeded();")
+                val settings = Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(settings)
+                return
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Update install launch failed: ${e.message}")
+            val msg = (e.message ?: "неизвестная ошибка").replace("'", " ")
+            parserCallback("if (window.onUpdateDownloadError) onUpdateDownloadError('Не удалось открыть установщик: $msg');")
+        }
     }
 
     private fun translatorCallback(js: String) {

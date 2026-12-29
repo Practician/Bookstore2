@@ -725,8 +725,14 @@
         <!-- Update available -->
         <div id="updateBanner" style="display:none; margin:0 16px 12px; padding:12px 14px; border-radius:12px; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.35);">
             <div id="updateBannerText" style="font-weight:600; margin-bottom:8px;"></div>
+            <div id="updateProgressWrap" style="display:none; margin-bottom:8px;">
+                <div style="height:10px; border-radius:5px; background:rgba(0,0,0,0.15); overflow:hidden;">
+                    <div id="updateProgressBar" style="height:100%; width:0%; background:#10b981; transition:width 0.2s;"></div>
+                </div>
+                <div id="updateProgressText" style="font-size:13px; margin-top:4px;">Скачиваю…</div>
+            </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button class="btn btn-success" style="flex:1; min-width:140px;" onclick="openUpdateDownload()">⬇️ Скачать обновление</button>
+                <button class="btn btn-success" id="updateDownloadBtn" style="flex:1; min-width:140px;" onclick="openUpdateDownload()">⬇️ Скачать и установить</button>
                 <button class="btn btn-info" onclick="dismissUpdate()">Позже</button>
             </div>
         </div>
@@ -2936,9 +2942,11 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '3.5';
+        const APP_VERSION_FALLBACK = '3.6';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
+        let updateIsApk = false;
+        let updateDownloaded = false;
         function appVersion() {
             try {
                 if (window.AndroidBridge && AndroidBridge.getAppVersion) {
@@ -2959,9 +2967,62 @@ const GENRE_PARENTS = {
         }
         function openUpdateDownload() {
             if (!updateDownloadUrl) return;
+            // Already downloaded (e.g. install permission was just
+            // granted): go straight to the installer, no re-download.
+            if (updateDownloaded && window.AndroidBridge && AndroidBridge.installDownloadedUpdate) {
+                AndroidBridge.installDownloadedUpdate();
+                return;
+            }
+            // APK asset: download inside the app and offer install,
+            // no browser and no Downloads folder.
+            if (updateIsApk && window.AndroidBridge && AndroidBridge.downloadUpdate) {
+                const btn = document.getElementById('updateDownloadBtn');
+                if (btn) { btn.disabled = true; btn.textContent = '⬇️ Скачиваю…'; }
+                const wrap = document.getElementById('updateProgressWrap');
+                if (wrap) wrap.style.display = 'block';
+                onUpdateDownloadProgress(0, 0, 0);
+                AndroidBridge.downloadUpdate(updateDownloadUrl, updateLatestVersion);
+                return;
+            }
+            // No APK in the release: old behaviour, open the release page.
             if (window.AndroidBridge && AndroidBridge.openExternalUrl) AndroidBridge.openExternalUrl(updateDownloadUrl);
             else window.open(updateDownloadUrl, '_blank');
         }
+        function fmtMb(bytes) {
+            return (bytes / 1048576).toFixed(1).replace('.', ',') + ' МБ';
+        }
+        window.onUpdateDownloadProgress = function(pct, done, total) {
+            const bar = document.getElementById('updateProgressBar');
+            const txt = document.getElementById('updateProgressText');
+            if (bar && pct >= 0) bar.style.width = pct + '%';
+            if (txt) txt.textContent = total > 0
+                ? 'Скачиваю обновление… ' + pct + '% (' + fmtMb(done) + ' из ' + fmtMb(total) + ')'
+                : 'Скачиваю обновление… ' + fmtMb(done);
+        };
+        window.onUpdateDownloadDone = function() {
+            updateDownloaded = true;
+            const bar = document.getElementById('updateProgressBar');
+            if (bar) bar.style.width = '100%';
+            const txt = document.getElementById('updateProgressText');
+            if (txt) txt.textContent = '✅ Скачано. Открываю установщик…';
+            const btn = document.getElementById('updateDownloadBtn');
+            if (btn) { btn.disabled = false; btn.textContent = '📦 Установить обновление'; }
+        };
+        window.onUpdateInstallPermissionNeeded = function() {
+            const txt = document.getElementById('updateProgressText');
+            if (txt) txt.textContent = '⚠️ Разрешите установку из «Книжной лавки 2» в открывшихся настройках и вернитесь — установщик откроется сам.';
+            status('⚠️ Разрешите установку из этого приложения в настройках', 'warn');
+        };
+        window.onUpdateDownloadError = function(msg) {
+            const txt = document.getElementById('updateProgressText');
+            if (txt) txt.textContent = '❌ ' + msg;
+            const btn = document.getElementById('updateDownloadBtn');
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = updateDownloaded ? '📦 Установить обновление' : '🔁 Повторить скачивание';
+            }
+            status('❌ ' + msg, 'warn');
+        };
         function dismissUpdate() {
             if (updateLatestVersion) annStoreSet('update_dismissed_version', updateLatestVersion);
             const el = document.getElementById('updateBanner');
@@ -2987,6 +3048,8 @@ const GENRE_PARENTS = {
                 }
                 if (!force && annStoreGet('update_dismissed_version', '') === latest) return;
                 const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name || ''));
+                updateIsApk = !!(apk && apk.browser_download_url);
+                updateDownloaded = false;
                 updateDownloadUrl = (apk && apk.browser_download_url) || rel.html_url || '';
                 updateLatestVersion = latest;
                 const text = document.getElementById('updateBannerText');
