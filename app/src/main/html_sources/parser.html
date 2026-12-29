@@ -2942,7 +2942,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '3.6';
+        const APP_VERSION_FALLBACK = '3.7';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
@@ -3036,10 +3036,13 @@ const GENRE_PARENTS = {
                     const last = parseInt(annStoreGet('update_last_check', '0'), 10) || 0;
                     if (now - last < 24 * 3600 * 1000) return; // не чаще раза в сутки
                 }
-                annStoreSet('update_last_check', String(now));
                 const resp = await fetch('https://api.github.com/repos/Practician/Bookstore2/releases/latest',
                     { headers: { 'Accept': 'application/vnd.github+json' } });
                 if (!resp.ok) { if (force) status('⚠️ Не удалось проверить обновления (GitHub недоступен)', 'warn'); return; }
+                // Stamp only after a successful check: a failed one (no
+                // network, GitHub down) must not suppress the auto-check
+                // for the next 24 hours.
+                annStoreSet('update_last_check', String(now));
                 const rel = await resp.json();
                 const latest = String(rel.tag_name || '').replace(/^v/i, '');
                 if (!latest || compareVersions(latest, appVersion()) <= 0) {
