@@ -517,20 +517,37 @@ class WebDomAutomation(private val webView: WebView) {
                         return m;
                     });
                     ta.value = text;
+                    function tagNames() {
+                        var out = [], re = /\[attachment="?\d+:([^"\]]+)"?\]/g, m;
+                        while ((m = re.exec(ta.value)) !== null) out.push(m[1]);
+                        return out;
+                    }
                     function alreadyIn(name) {
-                        var head = name.slice(0, 12).replace(/[.*+?^$()|[\]\\]/g, '\\$&');
-                        var tail = name.slice(-12).replace(/[.*+?^$()|[\]\\]/g, '\\$&');
-                        return new RegExp('\\[attachment="?\\d+:' + head).test(ta.value)
-                            || new RegExp(tail + '"?\\]').test(ta.value);
+                        // Форум сокращает длинное имя как «Barchuk...sya.fb2.zip»:
+                        // сверять надо префикс И суффикс одного тега, а не первые
+                        // 12 символов — они у книг одной серии одинаковые.
+                        var tags = tagNames();
+                        for (var i = 0; i < tags.length; i++) {
+                            var tag = tags[i];
+                            if (tag === name) return true;
+                            var dots = tag.indexOf('...');
+                            if (dots === -1) continue;
+                            var pre = tag.slice(0, dots), suf = tag.slice(dots + 3);
+                            if (pre.length >= 4 && suf.length >= 4
+                                && name.indexOf(pre) === 0
+                                && name.slice(-suf.length) === suf) return true;
+                        }
+                        return false;
                     }
                     function insertViaButton(name, pos) {
                         if (alreadyIn(name)) { inserted++; return true; }
                         var btn = findInsertButton(name);
                         if (!btn) return false;
+                        var before = tagNames().length;
                         ta.focus();
                         try { ta.setSelectionRange(pos, pos); } catch(e) {}
                         btn.click();
-                        if (alreadyIn(name)) { inserted++; return true; }
+                        if (alreadyIn(name) || tagNames().length > before) { inserted++; return true; }
                         return false;
                     }
                     coverNames.forEach(function(name) {
