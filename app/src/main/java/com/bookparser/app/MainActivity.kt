@@ -1241,7 +1241,122 @@ class MainActivity : AppCompatActivity() {
          */
         @android.webkit.JavascriptInterface
         fun findTalksMentions(query: String) {
-            searchForumTopics(76, query, "onTalksMentions", "onTalksMentionsError")
+            // Announcements live as posts inside thematic topics whose
+            // titles contain neither author nor series, so search posts
+            // (source=pst&result=posts), not topics, and group by topic.
+            searchForumPosts(76, query, "onTalksMentions", "onTalksMentionsError")
+        }
+
+        private fun cleanSearchText(raw: String): String {
+            return raw
+                .replace(Regex("(?is)<script.*?</script>|<style.*?</style>"), " ")
+                .replace(Regex("<[^>]+>"), " ")
+                .replace("&quot;", "\"")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&nbsp;", " ")
+                .replace(Regex("&#(\\d+);")) { r ->
+                    r.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+                }
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        /**
+         * Parse forum search HTML (posts or topics mode) into topics with
+         * the matched post snippet attached: [{id,title,snippet,mentions,postId}].
+         * The snippet is the text after the topic link up to the next topic
+         * link, which in posts mode holds the announcement text itself.
+         */
+        private fun parseForumSearch(html: String): org.json.JSONArray {
+            val anchorRe = Regex(
+                """<a[^>]+href="[^"]*showtopic=(\d+)[^"]*"[^>]*>(.*?)</a>""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+            )
+            val anchors = anchorRe.findAll(html).toList()
+            val byId = linkedMapOf<String, JSONObject>()
+            val mentions = mutableMapOf<String, Int>()
+            for ((index, m) in anchors.withIndex()) {
+                val hrefPart = m.value.substringBefore(">")
+                if (Regex("[&?](p|pid|act|view=findpost)=", RegexOption.IGNORE_CASE).containsMatchIn(hrefPart)) continue
+                val id = m.groupValues[1]
+                val title = cleanSearchText(m.groupValues[2])
+                if (title.length < 4) continue
+                val lowTitle = title.lowercase()
+                if (lowTitle.contains("скачать из книгохранилища") ||
+                    lowTitle.contains("перейти к сообщению") ||
+                    lowTitle.contains("новинки книгохранилища")) continue
+                val windowEnd = if (index + 1 < anchors.size) anchors[index + 1].range.first else html.length
+                val snippetEnd = minOf(windowEnd, m.range.last + 1 + 5000)
+                val snippet = if (snippetEnd > m.range.last + 1)
+                    cleanSearchText(html.substring(m.range.last + 1, snippetEnd)).take(700) else ""
+                // First findpost link after the topic link belongs to this
+                // result (it may sit after the snippet, past other links).
+                val postId = Regex("""showtopic=""" + id + """[^"']*view=findpost[^"']*[&?]p=(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(html.substring(m.range.first, minOf(html.length, m.range.last + 1 + 5000)))
+                    ?.groupValues?.get(1) ?: ""
+                mentions[id] = (mentions[id] ?: 0) + 1
+                val existing = byId[id]
+                if (existing == null) {
+                    if (byId.size >= 20) continue
+                    byId[id] = JSONObject().apply {
+                        put("id", id); put("title", title)
+                        put("snippet", snippet); put("postId", postId)
+                    }
+                } else {
+                    val oldSnippet = existing.optString("snippet")
+                    if (snippet.isNotEmpty() && !oldSnippet.contains(snippet.take(60)) && oldSnippet.length < 900) {
+                        existing.put("snippet", (oldSnippet + " " + snippet).take(1000))
+                    }
+                    if (existing.optString("postId").isEmpty() && postId.isNotEmpty()) {
+                        existing.put("postId", postId)
+                    }
+                }
+            }
+            val arr = org.json.JSONArray()
+            for ((id, obj) in byId) {
+                obj.put("mentions", mentions[id] ?: 1)
+                arr.put(obj)
+            }
+            return arr
+        }
+
+        private fun searchForumPosts(forumId: Int, query: String, okCallback: String, errCallback: String) {
+            val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
+            val savedCookies = getSavedCookies() ?: ""
+            val allCookies = if (cmCookies.length >= savedCookies.length) cmCookies else savedCookies
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val encoded = java.net.URLEncoder.encode(query, "windows-1251")
+                    // Posts first: the announcement is a post inside a
+                    // thematic topic. Topics mode stays as a fallback for
+                    // books that have their own topic in «Беседы».
+                    val urls = listOf(
+                        "https://4pda.to/forum/index.php?act=search&source=pst&result=posts&sort=dd&no_top=1&forums%5B%5D=" + forumId + "&query=" + encoded,
+                        "https://4pda.to/forum/index.php?act=search&source=all&result=topics&no_top=1&forums%5B%5D=" + forumId + "&query=" + encoded
+                    )
+                    var arr = org.json.JSONArray()
+                    for (url in urls) {
+                        val request = okhttp3.Request.Builder().url(url)
+                            .header("User-Agent", MOBILE_UA)
+                            .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
+                            .build()
+                        val html = sharedHttpClient.newCall(request).execute().use { response ->
+                            if (!response.isSuccessful) throw Exception("HTTP " + response.code)
+                            String(response.body?.bytes() ?: ByteArray(0), charset("windows-1251"))
+                        }
+                        arr = parseForumSearch(html)
+                        if (arr.length() > 0) break
+                    }
+                    val b64 = android.util.Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                    runOnUiThread { parserCallback("if(window.$okCallback) window.$okCallback('$b64');") }
+                } catch (e: Exception) {
+                    AppLogger.e(TAG, "searchForumPosts($forumId) failed: ${e.message}")
+                    val msg = (e.message ?: "ошибка сети").escapeJs()
+                    runOnUiThread { parserCallback("if(window.$errCallback) window.$errCallback('$msg');") }
+                }
+            }
         }
 
         @android.webkit.JavascriptInterface

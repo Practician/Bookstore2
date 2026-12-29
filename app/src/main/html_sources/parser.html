@@ -3008,17 +3008,27 @@ const GENRE_PARENTS = {
             const authorTokens = buildAuthorTokens(b.author || '');
             const titleTokens = tokenize(b.title || '');
             const seriesTokens = tokenize(b.series || '');
-            // Совпадение считаем тем же scoreTopic, что и поиск в
-            // Книгохранилище, но требуем попадание по названию/серии:
-            // мусор вида «С наступающим Новым Годом!» и «(21)» отсекается.
+            // Анонс лежит сообщением внутри тематической темы, название
+            // темы автора и серию не содержит, поэтому совпадение считаем
+            // по названию темы ВМЕСТЕ с текстом найденного сообщения
+            // (snippet из поиска по сообщениям), а не по одному заголовку:
+            // иначе «Альтернативная история» с анонсом Гросова отсекалась.
+            // Требуем фамилию автора и серию/название в тексте, мусор вида
+            // «С наступающим Новым Годом!» и «(21)» так не проходит.
+            const surname = authorTokens[0] || '';
             const scored = (list || [])
                 .filter(t => t && t.id
                     && !ANN_JUNK_TOPICS.test(t.title || '') && !ANN_NON_BOOK_TITLE.test(t.title || ''))
                 .map(t => {
-                    const normTitle = ' ' + annNormKey(t.title) + ' ';
-                    const hit = titleTokens.concat(seriesTokens)
-                        .some(tok => tok.length > 2 && normTitle.includes(tok));
-                    return { ...t, hit, score: scoreTopic(t.title, authorTokens, titleTokens, seriesTokens) };
+                    const text = (t.title || '') + ' ' + (t.snippet || '');
+                    const normText = ' ' + annNormKey(text) + ' ';
+                    const authorHit = !!surname && normText.includes(surname);
+                    const bookHit = titleTokens.concat(seriesTokens)
+                        .some(tok => tok.length > 2 && normText.includes(tok));
+                    const hit = bookHit && (authorHit || !surname);
+                    const score = scoreTopic(text, authorTokens, titleTokens, seriesTokens)
+                        + Math.min(Number(t.mentions) || 1, 5);
+                    return { ...t, hit, score };
                 })
                 .filter(t => t.hit && t.score >= 3)
                 .sort((x, y) => y.score - x.score)
@@ -3030,13 +3040,16 @@ const GENRE_PARENTS = {
             box.innerHTML = '';
             scored.forEach(t => {
                 const url = 'https://4pda.to/forum/index.php?showtopic=' + t.id;
+                const postUrl = t.postId ? url + '&view=findpost&p=' + t.postId : url;
+                const snippet = String(t.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 180);
                 const card = document.createElement('div');
                 card.className = 'search-result-card';
                 card.innerHTML = `
                     <div class="search-result-info">
                         <div class="search-result-title">${esc(t.title)}</div>
                         <div class="search-result-url" title="${esc(url)}">${esc(url)}</div>
-                        <div class="search-result-score">Совпадение: ${t.score}</div>
+                        ${snippet ? `<div class="search-result-score">${esc(snippet)}…</div>` : ''}
+                        <div class="search-result-score">Совпадение: ${t.score}${t.mentions > 1 ? ' · сообщений: ' + t.mentions : ''}</div>
                     </div>
                     <div class="search-result-actions">
                         <a href="javascript:void(0)" class="search-result-copy-btn" title="Копировать ссылку">📋</a>
@@ -3045,8 +3058,8 @@ const GENRE_PARENTS = {
                     </div>
                 `;
                 const btns = card.querySelectorAll('a');
-                btns[0].onclick = () => copySearchUrl(url, btns[0]);
-                btns[1].onclick = () => openForumTopic(url);
+                btns[0].onclick = () => copySearchUrl(postUrl, btns[0]);
+                btns[1].onclick = () => openForumTopic(postUrl);
                 btns[2].onclick = () => {
                     if (!annCatalog.some(c => String(c.id) === String(t.id))) {
                         annCatalog.push({ id: String(t.id), title: String(t.title).trim(), genres: [], keywords: [], priority: 0 });
