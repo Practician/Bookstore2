@@ -1209,15 +1209,29 @@ class MainActivity : AppCompatActivity() {
          * «Что читаем». Same forum search as findStorageTopic, other forum.
          * Returns [{id, title}] base64 JSON to window.onTalksSearch.
          */
+        /**
+         * Auto-search in «Беседы о книгах» (forum 76) where this book/series
+         * was published before. Same search as findTalksTopic, results go
+         * to window.onTalksMentions so the «Что читаем» flow is untouched.
+         */
+        @android.webkit.JavascriptInterface
+        fun findTalksMentions(query: String) {
+            searchForumTopics(76, query, "onTalksMentions", "onTalksMentionsError")
+        }
+
         @android.webkit.JavascriptInterface
         fun findTalksTopic(query: String) {
+            searchForumTopics(76, query, "onTalksSearch", "onTalksSearchError")
+        }
+
+        private fun searchForumTopics(forumId: Int, query: String, okCallback: String, errCallback: String) {
             val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
             val savedCookies = getSavedCookies() ?: ""
             val allCookies = if (cmCookies.length >= savedCookies.length) cmCookies else savedCookies
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
                     val encoded = java.net.URLEncoder.encode(query, "windows-1251")
-                    val url = "https://4pda.to/forum/index.php?act=search&source=all&result=topics&no_top=1&forums%5B%5D=76&query=" + encoded
+                    val url = "https://4pda.to/forum/index.php?act=search&source=all&result=topics&no_top=1&forums%5B%5D=" + forumId + "&query=" + encoded
                     val request = okhttp3.Request.Builder().url(url)
                         .header("User-Agent", MOBILE_UA)
                         .apply { if (allCookies.isNotEmpty()) header("Cookie", allCookies) }
@@ -1254,11 +1268,11 @@ class MainActivity : AppCompatActivity() {
                     val arr = org.json.JSONArray()
                     for ((id, title) in byId) arr.put(JSONObject().apply { put("id", id); put("title", title) })
                     val b64 = android.util.Base64.encodeToString(arr.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                    runOnUiThread { parserCallback("if(window.onTalksSearch) window.onTalksSearch('$b64');") }
+                    runOnUiThread { parserCallback("if(window.$okCallback) window.$okCallback('$b64');") }
                 } catch (e: Exception) {
-                    AppLogger.e(TAG, "findTalksTopic failed: ${e.message}")
+                    AppLogger.e(TAG, "searchForumTopics($forumId) failed: ${e.message}")
                     val msg = (e.message ?: "ошибка сети").escapeJs()
-                    runOnUiThread { parserCallback("if(window.onTalksSearchError) window.onTalksSearchError('$msg');") }
+                    runOnUiThread { parserCallback("if(window.$errCallback) window.$errCallback('$msg');") }
                 }
             }
         }

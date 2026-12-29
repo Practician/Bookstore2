@@ -933,6 +933,10 @@
                     <button class="btn btn-info" onclick="searchWhatWeRead()">🔍 Поиск: Что читаем</button>
                 </div>
                 <div id="annSuggestInfo" style="margin:8px 0; opacity:.85;"></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                    <button class="btn btn-info" onclick="searchTalksMentions(true)">🔍 Где публиковалась в «Беседах»</button>
+                </div>
+                <div id="annTalksFound" style="margin:8px 0;"></div>
                 <textarea id="annPreview" class="bb-box" oninput="onAnnouncePreviewEdit()" placeholder="Текст анонса появится после загрузки книги. Можно править вручную…"></textarea>
                 <div style="margin-top:10px;">
                     <div style="opacity:.85; margin-bottom:6px;">Продолжение серии: программа найдёт тему серии в Книгохранилище по фамилии и серии, откроет правку первого поста с файлом и обложкой, затем соберётся анонс.</div>
@@ -1189,7 +1193,12 @@
 
         function scheduleAutoSearch(delay) {
             cancelAutoSearch();
-            autoSearchTimer = setTimeout(() => { autoSearchTimer = null; searchOnForum(); }, delay);
+            autoSearchTimer = setTimeout(() => {
+                autoSearchTimer = null;
+                searchOnForum();
+                // Параллельно ищем, где книга/серия уже публиковалась в «Беседах».
+                if (typeof searchTalksMentions === 'function') searchTalksMentions(false);
+            }, delay);
         }
 
         function cancelAutoSearch() {
@@ -2150,15 +2159,19 @@
         // ════════════════════════════════════════════════
         function regenerateBB() {
             const uniqueBooks = [];
+            let skippedDupes = 0;
             books.forEach(b => {
                 if (b.selected === false) return; // Ignore unselected books
-                const norm = s => (s || '').toLowerCase().replace(/[._\-—–\s]+/g, ' ').trim();
-                const d = u => norm(u.author) === norm(b.author) &&
-                               norm(u.title) === norm(b.title) &&
-                               norm(u.series) === norm(b.series) &&
-                               norm(u.seriesNum) === norm(b.seriesNum);
+                // Дубль в форме публикации: совпали название и серия
+                // (нормализация: регистр, ё, пунктуация, пробелы) — второй
+                // экземпляр в форму не попадает.
+                const d = u => annNormKey(u.title) === annNormKey(b.title) &&
+                               annNormKey(u.series) === annNormKey(b.series) &&
+                               annNormKey(u.seriesNum) === annNormKey(b.seriesNum);
                 if (!uniqueBooks.some(d)) uniqueBooks.push(b);
+                else skippedDupes++;
             });
+            if (skippedDupes) actionLog('regenerateBB: пропущено дублей (название+серия): ' + skippedDupes);
 
             actionLog(`regenerateBB: total=${books.length} unique=${uniqueBooks.length}`);
 
@@ -2187,13 +2200,10 @@
 
                     if (g.items.length === 1) {
                         const b = g.items[0];
-                        if (b.title && b.series && b.title.toLowerCase().trim() !== b.series.toLowerCase().trim()) {
-                            seriesLine = `${b.title}. ${b.series}${b.seriesNum ? ' ' + b.seriesNum : ''}`;
-                        } else {
-                            seriesLine = b.title || b.series || 'Без названия';
-                        }
+                        // «Арт 4» + серия «Арт» №4 — без повтора «Арт 4 Арт 4».
+                        seriesLine = annSeriesNumTitle(b.title, b.series, b.seriesNum) || 'Без названия';
                     } else {
-                        seriesLine = `${g.series}${range}`;
+                        seriesLine = annSeriesRangeTitle(g.series, range);
                     }
                 } else {
                     seriesLine = g.items[0].title || 'Без названия';
@@ -2221,11 +2231,10 @@
                     if (g.items.length > 1) {
                         let itemTitle = b.title || 'Без названия';
                         if (b.series) {
-                            const seriesTag = b.series.toLowerCase().trim();
-                            const titleLower = itemTitle.toLowerCase();
-                            if (!titleLower.includes(seriesTag)) {
+                            if (!annTitleHasSeries(itemTitle, b.series)) {
                                 itemTitle = `${b.series}${b.seriesNum ? '-' + b.seriesNum : ''}. ${b.title}`;
                             }
+                            itemTitle = annCollapseSeriesRepeat(itemTitle, b.series, b.seriesNum);
                         }
                         const num = b.seriesNum || (idx + 1);
                         finalBB += `[B]${num}. ${itemTitle}[/B]\n`;
@@ -2775,6 +2784,185 @@ const GENRE_PARENTS = {
             status('❌ Не удалось обновить темы раздела: ' + msg, 'err');
         };
 
+        // Нормализация для сравнения названий/серий: регистр, ё→е,
+        // пунктуация и лишние пробелы не считаются различием.
+        function annNormKey(v) {
+            return String(v || '').toLowerCase().replace(/ё/g, 'е')
+                .replace(/[^a-zа-я0-9]+/gi, ' ').replace(/\s+/g, ' ').trim();
+        }
+        // Название уже содержит серию (или равно ей) — повторять серию
+        // в заголовке формы публикации не надо.
+        function annTitleHasSeries(title, series) {
+            const t = annNormKey(title), sr = annNormKey(series);
+            return !!sr && (t === sr || (' ' + t + ' ').includes(' ' + sr + ' ') || t.startsWith(sr + ' ') || t.endsWith(' ' + sr));
+        }
+        // Схлопнуть уже возникший повтор «серия + номер» в заголовке:
+        // «Арт 4 Арт 4» / «Арт 4. Арт 4» -> «Арт 4». Сравнение по
+        // нормализованным словам, остаётся первое вхождение как есть.
+        function annCollapseSeriesRepeat(text, series, num) {
+            let out = String(text || '').replace(/\s+/g, ' ').trim();
+            const frag = annNormKey(String(series || '') + ' ' + String(num || ''));
+            if (!out || !frag) return out;
+            const fragWords = frag.split(' ');
+            let changed = true;
+            while (changed) {
+                changed = false;
+                const tokens = out.split(' ');
+                const norms = tokens.map(t => annNormKey(t));
+                for (let i = 0; i + fragWords.length * 2 <= tokens.length; i++) {
+                    const first = norms.slice(i, i + fragWords.length).join(' ');
+                    const second = norms.slice(i + fragWords.length, i + fragWords.length * 2).join(' ');
+                    if (first === frag && second === frag) {
+                        tokens.splice(i + fragWords.length, fragWords.length);
+                        out = tokens.join(' ').replace(/\s+([.,:;])/g, '$1').replace(/[\s.,:;]+$/, '').trim();
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            return out;
+        }
+        // Заголовок «название + серия + номер» без дублей: если название
+        // уже содержит «<серия> <номер>» («Арт 4»), второй раз не
+        // дописываем; если содержит только серию («Арт»), добавляем
+        // лишь номер; диапазон в названии («Арт 1-4») не трогаем.
+        function annSeriesNumTitle(title, series, num) {
+            const t = String(title || '').replace(/\s+/g, ' ').trim();
+            let sr = String(series || '').replace(/\s+/g, ' ').trim();
+            const n = String(num || '').trim();
+            // Серия сама может заканчиваться номером («Арт 4» при num=4) —
+            // иначе фрагмент станет «Арт 4 4».
+            if (sr && n && annNormKey(sr).endsWith(' ' + annNormKey(n))) {
+                sr = sr.replace(/[\s\-—–.:]*\S+\s*$/, '').trim();
+            }
+            if (!sr) return annCollapseSeriesRepeat(t, '', '');
+            const frag = sr + (n ? ' ' + n : '');
+            if (!t) return frag;
+            const tn = annNormKey(t), fn = annNormKey(frag);
+            if (tn === fn || (' ' + tn + ' ').includes(' ' + fn + ' ')) {
+                return annCollapseSeriesRepeat(t, sr, n);
+            }
+            if (annTitleHasSeries(t, sr)) {
+                // Серия в названии есть, номера нет — дописать только номер.
+                if (n && !(' ' + tn + ' ').includes(' ' + annNormKey(n) + ' ')) {
+                    return annCollapseSeriesRepeat(t + ' ' + n, sr, n);
+                }
+                return annCollapseSeriesRepeat(t, sr, n);
+            }
+            return annCollapseSeriesRepeat(t + '. ' + frag, sr, n);
+        }
+        // «Серия + диапазон» с проверкой номера, уже стоящего в названии:
+        // «Арт 1» + «1-4» даёт «Арт 1-4», а не «Арт 1 1-4»; старый
+        // диапазон «Арт 1-3» заменяется актуальным, повторный одинаковый
+        // не дублируется. Чужой номер не серии (год «Война 1812») не трогаем:
+        // снимаем только хвостовой номер/диапазон, похожий на нумерацию
+        // серии (начало не позже конца нового диапазона).
+        function annSeriesRangeTitle(series, range) {
+            let sr = String(series || '').replace(/\s+/g, ' ').trim();
+            const r = String(range || '').trim();
+            if (!sr || !r) return sr + (r ? ' ' + r : '');
+            const rm = r.match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+            if (!rm) return sr + ' ' + r;
+            const rStart = parseInt(rm[1], 10);
+            const rEnd = rm[2] ? parseInt(rm[2], 10) : rStart;
+            // Снять уже стоящие хвостовые номер/диапазон серии, в том числе
+            // уже возникшую ошибку «Арт 1 1-4» (снимаются оба).
+            let m;
+            while ((m = sr.match(/^(.*?)[\s\-—–.:]+(\d+)(?:\s*-\s*(\d+))?$/)) && m[1].trim()) {
+                const a = parseInt(m[2], 10);
+                const b = m[3] ? parseInt(m[3], 10) : a;
+                if (a > rEnd || b > rEnd + 5) break; // не нумерация серии
+                sr = m[1].replace(/[\s\-—–.:]+$/, '').trim();
+                if (!sr) break;
+            }
+            return sr + ' ' + (rStart === rEnd ? String(rStart) : rStart + '-' + rEnd);
+        }
+
+        // Автопоиск в «Беседах о книгах»: где эта книга/серия уже
+        // публиковалась (прежние анонсы). Запускается при добавлении книги
+        // вместе с поиском в Книгохранилище, основной флоу не блокирует.
+        let annTalksQuery = '';
+        let annTalksTimer = null;
+        function annTalksSearchQuery() {
+            const selected = annSelectedBooks();
+            const b = selected[0] || currentBook || {};
+            const surname = (b.author || '').split(/[\s,]+/)[0] || '';
+            let what = (b.series || b.title || '')
+                .replace(/(Часть|Ч\.|Книга|Кн\.|Том|Т\.)\s*\d+.*$/gi, '')
+                .replace(/\d+/g, '').replace(/[:.,\-—\s]+$/, '').trim();
+            return (surname + ' ' + what).trim();
+        }
+        function searchTalksMentions(force) {
+            const query = annTalksSearchQuery();
+            const box = document.getElementById('annTalksFound');
+            if (!query) { if (force) status('❌ Сначала загрузите книгу', 'err'); return; }
+            if (!force && query === annTalksQuery) return; // уже искали эту книгу
+            if (!(window.AndroidBridge && AndroidBridge.findTalksMentions)) {
+                if (force) status('❌ Поиск в «Беседах» доступен только в приложении Android', 'warn');
+                return;
+            }
+            annTalksQuery = query;
+            if (box) box.innerHTML = '🔍 Ищу в «Беседах о книгах», где публиковалась: ' + query + '…';
+            AndroidBridge.findTalksMentions(query);
+        }
+        window.onTalksMentions = function (b64) {
+            const box = document.getElementById('annTalksFound');
+            if (!box) return;
+            let list = [];
+            try { list = JSON.parse(decodeURIComponent(escape(atob(b64)))); } catch (e) {}
+            const selected = annSelectedBooks();
+            const b = selected[0] || {};
+            const words = annNormKey((b.series || b.title || '') + ' ' + (b.author || ''))
+                .split(' ').filter(w => w.length > 2);
+            list = (list || []).filter(t => t && t.id
+                && !ANN_JUNK_TOPICS.test(t.title || '') && !ANN_NON_BOOK_TITLE.test(t.title || ''));
+            list.sort((x, y) => {
+                const score = t => words.filter(w => annNormKey(t.title).includes(w)).length;
+                return score(y) - score(x);
+            });
+            list = list.slice(0, 10);
+            if (!list.length) {
+                box.innerHTML = 'ℹ️ В «Беседах о книгах» прежних публикаций этой книги/серии не нашлось.';
+                return;
+            }
+            box.innerHTML = '';
+            const head = document.createElement('div');
+            head.textContent = '📌 Уже публиковалась в «Беседах» (' + list.length + '):';
+            box.appendChild(head);
+            list.forEach(t => {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex; gap:8px; align-items:center; margin:4px 0; flex-wrap:wrap;';
+                const link = document.createElement('a');
+                link.href = 'https://4pda.to/forum/index.php?showtopic=' + t.id;
+                link.textContent = t.title;
+                link.onclick = (ev) => {
+                    ev.preventDefault();
+                    if (window.AndroidBridge && AndroidBridge.openForumUrl) AndroidBridge.openForumUrl(link.href);
+                    else window.open(link.href, '_blank');
+                };
+                const pick = document.createElement('button');
+                pick.className = 'btn btn-info';
+                pick.textContent = 'Выбрать для анонса';
+                pick.onclick = () => {
+                    if (!annCatalog.some(c => String(c.id) === String(t.id))) {
+                        annCatalog.push({ id: String(t.id), title: String(t.title).trim(), genres: [], keywords: [], priority: 0 });
+                        annStoreSet('ann_catalog_cache', JSON.stringify(annCatalog));
+                    }
+                    renderAnnounceCatalog(t.id);
+                    onAnnounceTopicChange();
+                    status('✅ Тема анонса выбрана: «' + t.title + '».', 'ok');
+                };
+                row.appendChild(link);
+                row.appendChild(pick);
+                box.appendChild(row);
+            });
+        };
+        window.onTalksMentionsError = function (msg) {
+            const box = document.getElementById('annTalksFound');
+            if (box) box.innerHTML = '⚠️ Не удалось поискать в «Беседах»: ' + msg;
+            annTalksQuery = ''; // можно повторить кнопкой
+        };
+
         // Поиск темы «Что читаем» в «Беседах»: её нет в зашитом каталоге,
         // а тихая тема может не попасть в скан первых страниц раздела.
         function searchWhatWeRead() {
@@ -3175,6 +3363,19 @@ const GENRE_PARENTS = {
             
             let selectedBooks = books.filter(b => b.selected !== false);
             if (!bb || selectedBooks.length === 0) { status('❌ Сначала загрузите и выберите книги', 'err'); return; }
+            // Защита от дублей в форме публикации: одинаковые название+серия
+            // (после нормализации) попадают в форму один раз.
+            const seenPub = new Set();
+            const beforeDedupe = selectedBooks.length;
+            selectedBooks = selectedBooks.filter(b => {
+                const key = annNormKey(b.title) + '|' + annNormKey(b.series) + '|' + annNormKey(b.seriesNum);
+                if (seenPub.has(key)) return false;
+                seenPub.add(key);
+                return true;
+            });
+            if (selectedBooks.length < beforeDedupe) {
+                status('⚠️ Пропущено дублей в форме публикации (совпали название и серия): ' + (beforeDedupe - selectedBooks.length), 'warn');
+            }
 
             selectedBooks.sort((a,b) => {
                 const nA = parseInt(a.seriesNum) || 0;
@@ -3222,7 +3423,9 @@ const GENRE_PARENTS = {
                 if (selectedBooks.length === 1) {
                     const b = selectedBooks[0];
                     if (seriesName) {
-                        const fullTitle = `${b.title}. ${seriesName}${b.seriesNum ? ' ' + b.seriesNum : ''}`;
+                        // Название «Арт 4» уже содержит серию с номером —
+                        // в форме публикации не должно быть «Арт 4 Арт 4».
+                        const fullTitle = annSeriesNumTitle(b.title, seriesName, b.seriesNum);
                         bookData.title = fullTitle;
                         topicTitle = `${author} - ${fullTitle}`;
                         bookData.series = "";
@@ -3235,8 +3438,8 @@ const GENRE_PARENTS = {
                     if (seriesName) {
                         const nums = selectedBooks.map(b => parseInt(b.seriesNum)).filter(n => !isNaN(n)).sort((a, b) => a - b);
                         const range = nums.length > 1 ? ` ${nums[0]}-${nums[nums.length - 1]}` : (nums.length === 1 ? ` ${nums[0]}` : '');
-                        bookData.title = `${seriesName}${range}`;
-                        topicTitle = `${author} - ${seriesName}${range}`;
+                        bookData.title = annSeriesRangeTitle(seriesName, range);
+                        topicTitle = `${author} - ${bookData.title}`;
                         bookData.series = selectedBooks.map(b => b.title || 'Без названия').join('\n');
                     } else {
                         bookData.title = b0.title || 'Без названия';

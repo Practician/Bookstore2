@@ -284,6 +284,110 @@ class WebDomAutomation(private val webView: WebView) {
                     var num = '$escNum';
                     var annot = '$escAnnot';
                     var bookTitle = '$escTitle';
+                    // Без дублей «серия + номер» в заголовках: название
+                    // «Арт 4» при серии «Арт» №4 не должно давать «Арт 4 Арт 4».
+                    var normKey = function(s) {
+                        return String(s || '').toLowerCase().replace(/ё/g, 'е')
+                            .replace(/[^a-zа-я0-9]+/gi, ' ').replace(/\s+/g, ' ').trim();
+                    };
+                    var seriesClean = String(series || '').replace(/\s+/g, ' ').trim();
+                    if (seriesClean && num && normKey(seriesClean).endsWith(' ' + normKey(num))) {
+                        seriesClean = seriesClean.replace(/[\s\-—–.:]*\S+\s*$/, '').trim();
+                    }
+                    var collapseRepeat = function(text) {
+                        var out = String(text || '').replace(/\s+/g, ' ').trim();
+                        var frag = normKey(seriesClean + ' ' + num);
+                        if (!out || !frag) return out;
+                        var fragWords = frag.split(' ');
+                        var changed = true;
+                        while (changed) {
+                            changed = false;
+                            var tokens = out.split(' ');
+                            var norms = tokens.map(function(t) { return normKey(t); });
+                            for (var i = 0; i + fragWords.length * 2 <= tokens.length; i++) {
+                                var first = norms.slice(i, i + fragWords.length).join(' ');
+                                var second = norms.slice(i + fragWords.length, i + fragWords.length * 2).join(' ');
+                                if (first === frag && second === frag) {
+                                    tokens.splice(i + fragWords.length, fragWords.length);
+                                    out = tokens.join(' ').replace(/\s+([.,:;])/g, function(m, p) { return p; }).replace(/[\s.,:;]+$/, '').trim();
+                                    changed = true;
+                                    break;
+                                }
+                            }
+                        }
+                        return out;
+                    };
+                    var seriesNumTitle = function(title) {
+                        var t = String(title || '').replace(/\s+/g, ' ').trim();
+                        var frag = seriesClean ? seriesClean + (num ? ' ' + num : '') : '';
+                        if (!seriesClean) return collapseRepeat(t);
+                        if (!t) return frag;
+                        var tn = normKey(t), fn = normKey(frag), sn = normKey(seriesClean);
+                        if (tn === fn || (' ' + tn + ' ').indexOf(' ' + fn + ' ') !== -1) return collapseRepeat(t);
+                        var hasSeries = tn === sn || (' ' + tn + ' ').indexOf(' ' + sn + ' ') !== -1
+                            || tn.indexOf(sn + ' ') === 0 || tn.endsWith(' ' + sn);
+                        if (hasSeries) {
+                            if (num && (' ' + tn + ' ').indexOf(' ' + normKey(num) + ' ') === -1) {
+                                return collapseRepeat(t + ' ' + num);
+                            }
+                            return collapseRepeat(t);
+                        }
+                        return collapseRepeat(frag + '. ' + t);
+                    };
+                    // Диапазон в названии с проверкой уже стоящего номера:
+                    // «Арт 1» + 4-я книга даёт «Арт 1-4», а не «Арт 1 1-4»;
+                    // «Арт 1-3» обновляется до «Арт 1-4», повторный одинаковый
+                    // диапазон не дублируется, уже возникшая ошибка
+                    // «Арт 1 1-4» схлопывается. Номер проверяем только после
+                    // названия серии, чужой номер (год и т.п.) не трогаем.
+                    var escRe = function(s) {
+                        return String(s).replace(/[.*+?^${'$'}()|[\]\\]/g, '\\$&');
+                    };
+                    var updateRangeTitle = function(text, numInt) {
+                        var out = String(text || '').replace(/\s+$/, '');
+                        if (!out || isNaN(numInt)) return out;
+                        var makeRange = function(a, b) {
+                            var lo = Math.min(a, b), hi = Math.max(a, b);
+                            return lo === hi ? String(lo) : lo + '-' + hi;
+                        };
+                        if (seriesClean) {
+                            var pat = seriesClean.split(/\s+/).map(escRe).join('\\s+');
+                            var re = new RegExp('(' + pat + ')(\\s+)(\\d+)(?:\\s*-\\s*(\\d+))?(\\s+\\d+(?:\\s*-\\s*\\d+)?)?(?=$|[\\s.,:;)\\]])', 'i');
+                            var done = false;
+                            out = out.replace(re, function(m, s, sp, aStr, bStr, dup) {
+                                var a = parseInt(aStr, 10);
+                                var b = bStr ? parseInt(bStr, 10) : a;
+                                // Похоже на нумерацию серии, а не на год:
+                                // начало не дальше пары книг от новой.
+                                if (a > numInt + 5 || b > numInt + 5) return m;
+                                done = true;
+                                return s + sp + makeRange(Math.min(a, numInt), Math.max(b, numInt));
+                            });
+                            if (done) return out;
+                            // Серия в названии есть, номера нет — дописать диапазон.
+                            // Если после серии уже стоит чужой номер («Война 1812»),
+                            // сюда не вставляем — диапазон уйдёт в конец названия.
+                            var reSeries = new RegExp('(' + pat + ')(?=$|[\\s.,:;)\\]])', 'i');
+                            var reSeriesNum = new RegExp(pat + '\\s+\\d', 'i');
+                            if (reSeries.test(out) && !reSeriesNum.test(out)) {
+                                if (numInt <= 1) return out;
+                                return out.replace(reSeries, function(m, s) {
+                                    return s + ' ' + makeRange(1, numInt);
+                                });
+                            }
+                        }
+                        // Серии в названии нет, но диапазон уже стоит — обновить его
+                        if (/\d+\s*-\s*\d+/.test(out)) {
+                            return out.replace(/(\d+)\s*-\s*(\d+)(\s+\d+(?:\s*-\s*\d+)?)?/,
+                                function(m, aStr, bStr) {
+                                    var a = parseInt(aStr, 10), b = parseInt(bStr, 10);
+                                    if (a > numInt + 5 || b > numInt + 5) return m;
+                                    return makeRange(Math.min(a, numInt), Math.max(b, numInt));
+                                });
+                        }
+                        // Ни серии, ни диапазона — как раньше, «1-N» в конец
+                        return numInt > 1 ? out + ' 1-' + numInt : out;
+                    };
                     var ta = document.querySelector('textarea[name="Post"]')
                         || document.querySelector('textarea[name="post"]')
                         || document.getElementById('ed-0')
@@ -300,17 +404,14 @@ class WebDomAutomation(private val webView: WebView) {
                     var text = ta.value;
                     var numInt = parseInt(num, 10);
                     if (!isNaN(numInt)) {
-                        var rangeDone = false;
-                        text = text.replace(/(\[color=blue\][^\[]*?)(\d+)\s*-\s*(\d+)(\[\/color\])/i,
-                            function(m, a, s, e, c) { rangeDone = true; return numInt > parseInt(e, 10) ? a + s + '-' + numInt + c : m; });
-                        // Диапазона ещё нет («Дуэлянт» + 2 книга) — добавить «1-2»
-                        if (!rangeDone && numInt > 1) {
-                            text = text.replace(/(\[color=blue\](?:\[b\])?)([^\[\n]+?)((?:\[\/b\])?\[\/color\])/i,
-                                function(m, a, t, c) {
-                                    if (/скачать/i.test(t)) return m;
-                                    return a + t.replace(/\s+$/, '') + ' 1-' + numInt + c;
-                                });
-                        }
+                        // Синий заголовок: номер/диапазон после серии проверяем
+                        // и обновляем, а не дописываем рядом («Арт 1» + 4-я
+                        // книга = «Арт 1-4», не «Арт 1 1-4»).
+                        text = text.replace(/(\[color=blue\](?:\[b\])?)([^\[\n]+?)((?:\[\/b\])?\[\/color\])/i,
+                            function(m, a, t, c) {
+                                if (/скачать/i.test(t)) return m;
+                                return a + collapseRepeat(updateRangeTitle(t, numInt)) + c;
+                            });
                         // Название темы, если поле есть в форме правки
                         var titleInputs = document.querySelectorAll('input[type="text"]');
                         for (var ti = 0; ti < titleInputs.length; ti++) {
@@ -318,12 +419,8 @@ class WebDomAutomation(private val webView: WebView) {
                             var nm = (inp.name || '') + ' ' + (inp.id || '');
                             if (/desc/i.test(nm)) continue;
                             if (!/(^|\s)(topic_?title|title)(\s|$)/i.test(nm)) continue;
-                            if (/\d+\s*-\s*\d+/.test(inp.value)) {
-                                inp.value = inp.value.replace(/(\d+)\s*-\s*(\d+)/, function(m, s, e) {
-                                    return numInt > parseInt(e, 10) ? s + '-' + numInt : m;
-                                });
-                            } else if (numInt > 1 && inp.value.trim()) {
-                                inp.value = inp.value.replace(/\s+$/, '') + ' 1-' + numInt;
+                            if (inp.value.trim()) {
+                                inp.value = collapseRepeat(updateRangeTitle(inp.value, numInt));
                             }
                         }
                     }
@@ -377,8 +474,8 @@ class WebDomAutomation(private val webView: WebView) {
                         || (annotNorm.length > 200 && textNorm.indexOf(annotNorm.substring(100, 220)) !== -1)
                     );
                     if (annotClean && !annotSame && text.indexOf('Содержание:') === -1) {
-                        var head = (series ? series + (num ? ' ' + num : '') : num)
-                            + (bookTitle ? '. ' + bookTitle : '');
+                        // «Арт 4. Арт 4» не будет: название уже содержит серию с номером
+                        var head = seriesNumTitle(bookTitle) || num;
                         var block = '\n\n' + head + '\n' + annotClean + '\n';
                         var m = text.match(/\[spoiler=Аннотаци[^\]]*\]/i);
                         var done = false;
