@@ -1395,11 +1395,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        @android.webkit.JavascriptInterface
-        fun findTalksTopic(query: String) {
-            searchForumTopics(76, query, "onTalksSearch", "onTalksSearchError")
-        }
-
         private fun searchForumTopics(forumId: Int, query: String, okCallback: String, errCallback: String) {
             val cmCookies = CookieManager.getInstance().getCookie("https://4pda.to") ?: ""
             val savedCookies = getSavedCookies() ?: ""
