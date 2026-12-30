@@ -1193,6 +1193,9 @@
             const ub = document.getElementById('updateBtn');
             if (ub) ub.textContent = '🔄 Обновить приложение (v' + appVersion() + ')';
             setTimeout(() => checkForUpdate(false), 1500);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) checkForUpdate(false);
+            });
             setTimeout(() => {
                 const bs = document.getElementById('bridgeStatus');
                 if (window.AndroidBridge) {
@@ -2945,7 +2948,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '3.8';
+        const APP_VERSION_FALLBACK = '3.9';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
@@ -3048,7 +3051,7 @@ const GENRE_PARENTS = {
                 const now = Date.now();
                 if (!force) {
                     const last = parseInt(annStoreGet('update_last_check', '0'), 10) || 0;
-                    if (now - last < 24 * 3600 * 1000) return; // не чаще раза в сутки
+                    if (now - last < 30 * 60 * 1000) return; // не чаще раза в полчаса
                 }
                 const resp = await fetch('https://api.github.com/repos/Practician/Bookstore2/releases/latest',
                     { headers: { 'Accept': 'application/vnd.github+json' } });
@@ -3155,6 +3158,22 @@ const GENRE_PARENTS = {
             if (!scored.length) {
                 box.innerHTML = 'ℹ️ В «Беседах о книгах» прежних публикаций этой книги/серии не нашлось.';
                 return;
+            }
+            // Лучшее совпадение сразу ставим темой анонса, если пользователь
+            // не выбрал тему вручную и для серии нет запомненной.
+            const top = scored[0];
+            const clear = scored.length === 1 || top.score >= scored[1].score + 3 || (top.mentions || 1) > 1;
+            const choices0 = annStoreJson('ann_series_choice', {});
+            const remembered0 = annManualTopicId || choices0[annSeriesKey(annSelectedBooks())] || '';
+            if (clear && !remembered0) {
+                if (!annCatalog.some(c => String(c.id) === String(top.id))) {
+                    annCatalog.push({ id: String(top.id), title: String(top.title).trim(), genres: [], keywords: [], priority: 0 });
+                    annStoreSet('ann_catalog_cache', JSON.stringify(annCatalog));
+                }
+                renderAnnounceCatalog(top.id);
+                onAnnounceTopicChange();
+                const info0 = document.getElementById('annSuggestInfo');
+                if (info0) info0.textContent = 'Тема анонса найдена в «Беседах» по прежним публикациям: «' + top.title + '». Можно выбрать другую.';
             }
             box.innerHTML = '';
             scored.forEach(t => {
