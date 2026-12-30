@@ -722,6 +722,7 @@
     <!-- STATUS -->
     <div id="status" class="spill"></div>
 
+        <div id="versionPlaque" style="margin:0 16px 12px; padding:10px 14px; border-radius:12px; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); font-weight:600;">Версия приложения: проверка…</div>
         <!-- Update available -->
         <div id="updateBanner" style="display:none; margin:0 16px 12px; padding:12px 14px; border-radius:12px; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.35);">
             <div id="updateBannerText" style="font-weight:600; margin-bottom:8px;"></div>
@@ -1192,7 +1193,7 @@
             initAnnouncement();
             const ub = document.getElementById('updateBtn');
             if (ub) ub.textContent = '🔄 Обновить приложение (v' + appVersion() + ')';
-            setTimeout(() => checkForUpdate(false), 1500);
+            setTimeout(() => checkForUpdate(false, true), 800);
             document.addEventListener('visibilitychange', () => {
                 if (!document.hidden) checkForUpdate(false);
             });
@@ -2950,7 +2951,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '4.0';
+        const APP_VERSION_FALLBACK = '4.1';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
@@ -3046,18 +3047,20 @@ const GENRE_PARENTS = {
             const el = document.getElementById('updateBanner');
             if (el) el.style.display = 'none';
         }
-        async function checkForUpdate(force) {
+        function setVersionPlaque(t){const el=document.getElementById('versionPlaque'); if(el) el.textContent=t;}
+        async function checkForUpdate(force, startup) {
             if (updateDownloading) { if (force) status('⬇️ Обновление уже скачивается…', 'ok'); return; }
             if (force) status('🔍 Проверяю обновления…', 'ok');
             try {
                 const now = Date.now();
-                if (!force) {
+                setVersionPlaque('Версия приложения: v'+appVersion()+' · проверяю обновления…');
+                if (!force && !startup) {
                     const last = parseInt(annStoreGet('update_last_check', '0'), 10) || 0;
                     if (now - last < 30 * 60 * 1000) return; // не чаще раза в полчаса
                 }
                 const resp = await fetch('https://api.github.com/repos/Practician/Bookstore2/releases/latest',
                     { headers: { 'Accept': 'application/vnd.github+json' } });
-                if (!resp.ok) { if (force) status('⚠️ Не удалось проверить обновления (GitHub недоступен)', 'warn'); return; }
+                if (!resp.ok) { setVersionPlaque('Версия приложения: v'+appVersion()+' · не удалось проверить обновления'); if (force) status('⚠️ Не удалось проверить обновления (GitHub недоступен)', 'warn'); return; }
                 // Stamp only after a successful check: a failed one (no
                 // network, GitHub down) must not suppress the auto-check
                 // for the next 24 hours.
@@ -3065,6 +3068,7 @@ const GENRE_PARENTS = {
                 annStoreSet('update_last_check', String(now));
                 const latest = String(rel.tag_name || '').replace(/^v/i, '');
                 if (!latest || compareVersions(latest, appVersion()) <= 0) {
+                    setVersionPlaque('✅ Актуальная версия: v' + appVersion());
                     if (force) status('✅ Установлена последняя версия ' + appVersion(), 'ok');
                     return;
                 }
@@ -3086,9 +3090,10 @@ const GENRE_PARENTS = {
                     dlBtn.disabled = false;
                     dlBtn.textContent = updateDownloaded ? '📦 Установить обновление' : '⬇️ Скачать и установить';
                 }
+                setVersionPlaque('🔄 Доступна новая версия: v'+latest+' (у вас v'+appVersion()+')');
                 const el = document.getElementById('updateBanner');
                 if (el) el.style.display = 'block';
-            } catch (e) { if (force) status('⚠️ Не удалось проверить обновления (нет сети)', 'warn'); }
+            } catch (e) { setVersionPlaque('Версия приложения: v'+appVersion()+' · не удалось проверить обновления'); if (force) status('⚠️ Не удалось проверить обновления (нет сети)', 'warn'); }
         }
 
         // Автопоиск в «Беседах о книгах»: где эта книга/серия уже
