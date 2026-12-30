@@ -2771,7 +2771,12 @@ const GENRE_PARENTS = {
             }
             const info = document.getElementById('annSuggestInfo');
             if (info) info.textContent = 'Выбрана тема: «' + topic.title + '» (запомнено для серии).';
-            if (annPending) {
+            // Неотправленный анонс перецеливаем только на свою серию:
+            // выбор темы для другой книги (вручную или автоподстановкой
+            // из «Бесед») не должен уводить готовый анонс в чужую тему.
+            // Без загруженной книги выбор относится к самому анонсу.
+            if (annPending && (!selected.length || !annPending.seriesKey
+                    || annPending.seriesKey === annSeriesKey(selected))) {
                 annPending.topicId = String(topic.id);
                 annPending.topicTitle = topic.title;
                 annPending.duplicate = annIsDuplicate(annPending.storageTopicId, topic.id);
@@ -2952,7 +2957,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '4.5';
+        const APP_VERSION_FALLBACK = '4.7';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
@@ -3048,22 +3053,27 @@ const GENRE_PARENTS = {
             if (updateLatestVersion) annStoreSet('update_dismissed_version', updateLatestVersion);
             const el = document.getElementById('updateBanner');
             if (el) el.style.display = 'none';
+            if (updateLatestVersion) setVersionPlaque('🔄 Доступна новая версия: v'+updateLatestVersion+' (у вас v'+appVersion()+') · отложено');
         }
         function setVersionPlaque(t){const el=document.getElementById('versionPlaque'); if(el) el.textContent=t;}
         async function checkForUpdate(force, startup) {
             if (updateDownloading) { if (force) status('⬇️ Обновление уже скачивается…', 'ok'); return; }
-            if (updateChecking) return; // старт и возврат в приложение не гоняют два запроса
+            if (updateChecking) { if (force) status('🔍 Проверка обновлений уже идёт…', 'ok'); return; } // старт и возврат в приложение не гоняют два запроса
             if (!force && !startup) {
                 const last = parseInt(annStoreGet('update_last_check', '0'), 10) || 0;
                 if (Date.now() - last < 30 * 60 * 1000) return; // плашку не трогаем: на ней прошлый итог
             }
             updateChecking = true;
             if (force) status('🔍 Проверяю обновления…', 'ok');
+            // Зависший GitHub/сеть не должны держать плашку на
+            // «проверяю обновления…» вечно и блокировать кнопку.
+            const abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            const abortTimer = abort ? setTimeout(() => abort.abort(), 20000) : null;
             try {
                 const now = Date.now();
                 setVersionPlaque('Версия приложения: v'+appVersion()+' · проверяю обновления…');
                 const resp = await fetch('https://api.github.com/repos/Practician/Bookstore2/releases/latest',
-                    { headers: { 'Accept': 'application/vnd.github+json' } });
+                    { headers: { 'Accept': 'application/vnd.github+json' }, signal: abort ? abort.signal : undefined });
                 if (!resp.ok) { setVersionPlaque('Версия приложения: v'+appVersion()+' · не удалось проверить обновления'); if (force) status('⚠️ Не удалось проверить обновления (GitHub недоступен)', 'warn'); return; }
                 // Stamp only after a successful check: a failed one (no
                 // network, GitHub down) must not suppress the auto-check
@@ -3109,7 +3119,7 @@ const GENRE_PARENTS = {
                 const el = document.getElementById('updateBanner');
                 if (el) el.style.display = 'block';
             } catch (e) { setVersionPlaque('Версия приложения: v'+appVersion()+' · не удалось проверить обновления'); if (force) status('⚠️ Не удалось проверить обновления (нет сети)', 'warn'); }
-            finally { updateChecking = false; }
+            finally { if (abortTimer) clearTimeout(abortTimer); updateChecking = false; }
         }
 
         // Автопоиск в «Беседах о книгах»: где эта книга/серия уже
