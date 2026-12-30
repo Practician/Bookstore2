@@ -726,6 +726,7 @@
         <!-- Update available -->
         <div id="updateBanner" style="display:none; margin:0 16px 12px; padding:12px 14px; border-radius:12px; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.35);">
             <div id="updateBannerText" style="font-weight:600; margin-bottom:8px;"></div>
+            <div id="updateChanges" style="white-space:pre-line; margin-bottom:8px;"></div>
             <div id="updateProgressWrap" style="display:none; margin-bottom:8px;">
                 <div style="height:10px; border-radius:5px; background:rgba(0,0,0,0.15); overflow:hidden;">
                     <div id="updateProgressBar" style="height:100%; width:0%; background:#10b981; transition:width 0.2s;"></div>
@@ -2951,7 +2952,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '4.2';
+        const APP_VERSION_FALLBACK = '4.3';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
@@ -3085,6 +3086,14 @@ const GENRE_PARENTS = {
                 const text = document.getElementById('updateBannerText');
                 if (text) text.textContent = '🔄 Доступна новая версия Bookstore2 ' + latest +
                     ' (у вас ' + appVersion() + '). Обновиться?';
+                const changesEl = document.getElementById('updateChanges');
+                if (changesEl) {
+                    const body = String(rel.body || '')
+                        .replace(/^#+\s.*$/gm, '')
+                        .replace(/\*\*/g, '')
+                        .trim();
+                    changesEl.textContent = body ? 'Что изменилось:\n' + body.slice(0, 800) : '';
+                }
                 const dlBtn = document.getElementById('updateDownloadBtn');
                 if (dlBtn) {
                     dlBtn.disabled = false;
