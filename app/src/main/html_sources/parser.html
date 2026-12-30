@@ -1228,6 +1228,8 @@
                 searchOnForum();
                 // Параллельно ищем, где книга/серия уже публиковалась в «Беседах».
                 if (typeof searchTalksMentions === 'function') searchTalksMentions(false);
+                // И тему серии в Книгохранилище для продолжения.
+                if (typeof autoFindStorageTopic === 'function') autoFindStorageTopic();
             }, delay);
         }
 
@@ -2948,7 +2950,7 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '3.9';
+        const APP_VERSION_FALLBACK = '4.0';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
@@ -3411,6 +3413,19 @@ const GENRE_PARENTS = {
 
         let annSearchFallback = '';
         let annSearchSeries = '';
+        let annAutoStorageQuery = '';
+        function autoFindStorageTopic() {
+            const selected = annSelectedBooks();
+            if (!selected.length) return;
+            const b = selected[0];
+            if (!b.series) return;
+            const input = document.getElementById('annStorageUrl');
+            if (input && input.value.trim()) return; // ссылка уже есть/запомнена
+            const key = annSeriesKey(selected);
+            if (key === annAutoStorageQuery) return;
+            annAutoStorageQuery = key;
+            findStorageTopic();
+        }
         function findStorageTopic() {
             const selected = annSelectedBooks();
             if (!selected.length) { status('❌ Сначала загрузите книгу продолжения', 'err'); return; }
@@ -3474,6 +3489,12 @@ const GENRE_PARENTS = {
             const input = document.getElementById('annStorageUrl');
             if (sel && input && sel.value) {
                 input.value = 'https://4pda.to/forum/index.php?showtopic=' + sel.value;
+                const selected = annSelectedBooks();
+                if (selected.length) {
+                    const links = annStoreJson('ann_series_storage', {});
+                    links[annSeriesKey(selected)] = input.value;
+                    annStoreSet('ann_series_storage', JSON.stringify(links));
+                }
             }
         }
 
