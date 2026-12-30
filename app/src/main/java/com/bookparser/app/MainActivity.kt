@@ -165,6 +165,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cleanupInstalledUpdateApks()
         setContentView(R.layout.activity_main)
 
         webViewParser = findViewById(R.id.webViewParser)
@@ -3013,6 +3014,31 @@ class MainActivity : AppCompatActivity() {
      * callbacks to the parser page, then opens the system installer.
      * Only this repo's release assets are accepted.
      */
+    /** Удаляет APK обновлений, версия которых уже установлена или старше. */
+    private fun cleanupInstalledUpdateApks() {
+        try {
+            val current = packageManager.getPackageInfo(packageName, 0).versionName ?: return
+            fun parts(v: String) = v.split('.').map { it.toIntOrNull() ?: 0 }
+            fun cmp(a: String, b: String): Int {
+                val pa = parts(a); val pb = parts(b)
+                for (i in 0 until maxOf(pa.size, pb.size)) {
+                    val d = (pa.getOrNull(i) ?: 0) - (pb.getOrNull(i) ?: 0)
+                    if (d != 0) return d
+                }
+                return 0
+            }
+            val dir = java.io.File(cacheDir, "updates")
+            dir.listFiles()?.forEach { f ->
+                val m = Regex("Bookstore2-([0-9.]+)\\.apk").matchEntire(f.name)
+                if (f.name.endsWith(".apk.part") || (m != null && cmp(m.groupValues[1], current) <= 0)) {
+                    f.delete()
+                }
+            }
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Update cleanup failed: ${e.message}")
+        }
+    }
+
     private fun downloadAndInstallUpdate(url: String, version: String) {
         if (updateDownloading) return
         if (!url.startsWith("https://github.com/Practician/Bookstore2/releases/download/")) {
