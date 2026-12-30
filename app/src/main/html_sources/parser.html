@@ -2887,25 +2887,28 @@ const GENRE_PARENTS = {
         // нельзя», «читать на ночь...» сохраняются.
         function annCleanAnnotation(text) {
             let out = String(text || '');
-            const ord = '(?:первый|первая|первое|первого|первой|первую|1\\s*[-–—]?\\s*(?:й|я)|предыдущий|предыдущая|второй|вторая|следующий|следующая|предыдущие|первые|все)';
+            const ord = '(?:первый|первая|первое|первого|первой|первую|\\d+\\s*[-–—]\\s*(?:й|я|е|ю)|1\\s*[-–—]?\\s*(?:й|я)|предыдущий|предыдущая|второй|вторая|следующий|следующая|предыдущие|первые|все)';
             const noun = '(?:том(?:а|ы|ов)?|книг(?:а|и|у|е)?|част(?:ь|и|ей)?)';
-            const intro = '(?:' + ord + '\\s+' + noun + '(?:\\s+(?:серии|цикла))?|(?:книга|том|часть)\\s*1(?!\\d)|начало\\s+(?:серии|цикла)|весь\\s+цикл|вся\\s+серия|продолжение)';
-            const here = '(?:здесь|тут|по\\s+ссылке|на\\s+\\S+)';
-            const filler = '(?:\\s+(?:доступен|доступна|доступно|доступны|лежит|находится|можно\\s+(?:про)?читать|читать))?';
-            const link = '(?:\\[url[^\\]]*\\][\\s\\S]*?\\[\\/url\\]|https?:\\/\\/\\S+|www\\.\\S+|[a-z0-9-]+\\.(?:ru|com|net|org|info|su|ua|by|kz|today|site|online)(?:\\/\\S*)?|ссылка(?![а-яё]))';
-            const phrase = '(?:' + intro + filler + '(?:\\s+' + here + ')?|читать\\s+(?:' + intro + '\\s+)?' + here + '|читать\\s+продолжение(?:\\s+' + here + ')?|ссылка\\s+на\\s+(?:' + intro + '|книгу)|начать\\s+с\\s+(?:первого\\s+тома|первой\\s+книги|первой\\s+части|начала\\s+(?:серии|цикла)))';
+            const intro = '(?:' + ord + '\\s+' + noun + '(?:\\s+(?:серии|цикла))?|(?:книга|том|часть)\\s*\\d+(?!\\d)|(?:часть|книга|том)\\s+(?:первая|первый|первое|вторая|второй|следующая|следующий|предыдущая|предыдущий)|начало\\s+(?:серии|цикла)|весь\\s+цикл|вся\\s+серия|продолжение)';
+            const here = '(?:здесь|тут|по\\s+(?:этой\\s+)?ссылке|на\\s+\\S+)';
+            const filler = '(?:\\s+(?:доступен|доступна|доступно|доступны|лежит|находится|можно\\s+(?:(?:про)?читать|найти|скачать|взять)|читать))?';
+            const link = '(?:\\[url[^\\]]*\\][\\s\\S]*?\\[\\/url\\]|https?:\\/\\/\\S+|www\\.\\S+|[a-z0-9-]+\\.(?:ru|com|net|org|info|su|ua|by|kz|today|site|online|is|me|cc|top|pro|club|xyz)(?:\\/\\S*)?|ссылка(?![а-яё]))';
+            const phrase = '(?:' + intro + filler + '(?:\\s+' + here + ')?|(?:читать|скачать)(?:\\s+' + intro + ')?\\s+(?:можно\\s+)?' + here + '|(?:читать|скачать)\\s+' + intro + '|ссылка(?:\\s+на\\s+(?:' + intro + '|книгу))?|начать\\s+с\\s+(?:первого\\s+тома|первой\\s+книги|первой\\s+части|начала\\s+(?:серии|цикла)))';
             // Фраза вместе со ссылкой следом — где угодно в тексте
             out = out.replace(new RegExp('[(\\[]?\\s*' + phrase + '\\s*[:.\\-—]?\\s*' + link + '(?:\\s*[)\\]]|\\.(?=\\s|$))?', 'gi'), ' ');
             // Сами ссылки и домены
             out = out.replace(/\[url[^\]]*\][\s\S]*?\[\/url\]/gi, '')
+                .replace(/\(\s*(?:https?:\/\/\S+|www\.\S+)\s*\)/gi, '')
+                .replace(/\[\s*(?:https?:\/\/\S+|www\.\S+)\s*\]/gi, '')
+                .replace(/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi, '')
                 .replace(/https?:\/\/\S+/gi, '')
                 .replace(/\bwww\.\S+/gi, '')
-                .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online)(\/\S*)?/gi, '');
+                .replace(/\b[a-z0-9-]+\.(ru|com|net|org|info|su|ua|by|kz|today|site|online|is|me|cc|top|pro|club|xyz)(\/\S*)?/gi, '');
             // Остатки после вырезания ссылки: «Первая книга здесь:»,
             // «Читать на :», «Читать здесь» в начале/после предложения.
             // После «здесь/тут» нужен разделитель, конец строки или
             // текста — иначе это обычный текст, а не служебная фраза.
-            out = out.replace(new RegExp('(^|[\\n.!?]\\s*)[(\\[]?\\s*(?:' + intro + filler + '\\s+(?:здесь|тут|по\\s+ссылке)|читать\\s+(?:продолжение\\s+)?(?:здесь|тут|по\\s+ссылке)|читать\\s+на(?=\\s*(?:[:.\\-—\\n]|$))|ссылка\\s+на\\s+(?:' + intro + '|книгу))\\s*(?:[:.\\-—]|\\n|$)[)\\]]?\\s*', 'gim'), '$1');
+            out = out.replace(new RegExp('(^|[\\n.!?]\\s*)[(\\[]?\\s*(?:' + intro + filler + '\\s+(?:здесь|тут|по\\s+(?:этой\\s+)?ссылке)|(?:читать|скачать)(?:\\s+' + intro + ')?\\s+(?:можно\\s+)?(?:здесь|тут|по\\s+(?:этой\\s+)?ссылке)|(?:читать|скачать)\\s+на(?=\\s*(?:[:.\\-—\\n]|$))|ссылка\\s+на\\s+(?:' + intro + '|книгу))\\s*(?:[:.\\-—]|\\n|$)[)\\]]?\\s*', 'gim'), '$1');
             return out.replace(/\(\s*\)|\[\s*\]/g, '')
                 .replace(/[ \t]{2,}/g, ' ')
                 .replace(/\s+([.,!?;:])/g, '$1')
@@ -2942,11 +2945,12 @@ const GENRE_PARENTS = {
 
 
         // === Проверка обновлений программы (GitHub releases) ===
-        const APP_VERSION_FALLBACK = '3.7';
+        const APP_VERSION_FALLBACK = '3.8';
         let updateDownloadUrl = '';
         let updateLatestVersion = '';
         let updateIsApk = false;
         let updateDownloaded = false;
+        let updateDownloading = false;
         function appVersion() {
             try {
                 if (window.AndroidBridge && AndroidBridge.getAppVersion) {
@@ -2976,6 +2980,7 @@ const GENRE_PARENTS = {
             // APK asset: download inside the app and offer install,
             // no browser and no Downloads folder.
             if (updateIsApk && window.AndroidBridge && AndroidBridge.downloadUpdate) {
+                updateDownloading = true;
                 const btn = document.getElementById('updateDownloadBtn');
                 if (btn) { btn.disabled = true; btn.textContent = '⬇️ Скачиваю…'; }
                 const wrap = document.getElementById('updateProgressWrap');
@@ -3000,6 +3005,7 @@ const GENRE_PARENTS = {
                 : 'Скачиваю обновление… ' + fmtMb(done);
         };
         window.onUpdateDownloadDone = function() {
+            updateDownloading = false;
             updateDownloaded = true;
             const bar = document.getElementById('updateProgressBar');
             if (bar) bar.style.width = '100%';
@@ -3014,6 +3020,7 @@ const GENRE_PARENTS = {
             status('⚠️ Разрешите установку из этого приложения в настройках', 'warn');
         };
         window.onUpdateDownloadError = function(msg) {
+            updateDownloading = false;
             const txt = document.getElementById('updateProgressText');
             if (txt) txt.textContent = '❌ ' + msg;
             const btn = document.getElementById('updateDownloadBtn');
@@ -3024,11 +3031,18 @@ const GENRE_PARENTS = {
             status('❌ ' + msg, 'warn');
         };
         function dismissUpdate() {
+            // «Позже» и во время скачивания: файл докачается в кэш, но
+            // установщик сам не откроется (и после возврата из настроек
+            // разрешения — тоже).
+            try {
+                if (window.AndroidBridge && AndroidBridge.cancelPendingInstall) AndroidBridge.cancelPendingInstall();
+            } catch (e) {}
             if (updateLatestVersion) annStoreSet('update_dismissed_version', updateLatestVersion);
             const el = document.getElementById('updateBanner');
             if (el) el.style.display = 'none';
         }
         async function checkForUpdate(force) {
+            if (updateDownloading) { if (force) status('⬇️ Обновление уже скачивается…', 'ok'); return; }
             if (force) status('🔍 Проверяю обновления…', 'ok');
             try {
                 const now = Date.now();
@@ -3042,22 +3056,31 @@ const GENRE_PARENTS = {
                 // Stamp only after a successful check: a failed one (no
                 // network, GitHub down) must not suppress the auto-check
                 // for the next 24 hours.
-                annStoreSet('update_last_check', String(now));
                 const rel = await resp.json();
+                annStoreSet('update_last_check', String(now));
                 const latest = String(rel.tag_name || '').replace(/^v/i, '');
                 if (!latest || compareVersions(latest, appVersion()) <= 0) {
                     if (force) status('✅ Установлена последняя версия ' + appVersion(), 'ok');
                     return;
                 }
                 if (!force && annStoreGet('update_dismissed_version', '') === latest) return;
-                const apk = (rel.assets || []).find(a => /\.apk$/i.test(a.name || ''));
+                const apks = (rel.assets || []).filter(a => /\.apk$/i.test(a.name || ''));
+                const apk = apks.find(a => a.name === 'Bookstore2-' + latest + '.apk')
+                    || apks.find(a => !/debug/i.test(a.name || '')) || apks[0];
                 updateIsApk = !!(apk && apk.browser_download_url);
-                updateDownloaded = false;
+                // Повторная проверка той же версии не должна забывать уже
+                // скачанный APK: кнопка «Установить» иначе скачает заново.
+                if (latest !== updateLatestVersion) updateDownloaded = false;
                 updateDownloadUrl = (apk && apk.browser_download_url) || rel.html_url || '';
                 updateLatestVersion = latest;
                 const text = document.getElementById('updateBannerText');
                 if (text) text.textContent = '🔄 Доступна новая версия Bookstore2 ' + latest +
                     ' (у вас ' + appVersion() + '). Обновиться?';
+                const dlBtn = document.getElementById('updateDownloadBtn');
+                if (dlBtn) {
+                    dlBtn.disabled = false;
+                    dlBtn.textContent = updateDownloaded ? '📦 Установить обновление' : '⬇️ Скачать и установить';
+                }
                 const el = document.getElementById('updateBanner');
                 if (el) el.style.display = 'block';
             } catch (e) { if (force) status('⚠️ Не удалось проверить обновления (нет сети)', 'warn'); }

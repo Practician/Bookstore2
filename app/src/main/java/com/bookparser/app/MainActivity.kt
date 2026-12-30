@@ -83,6 +83,10 @@ class MainActivity : AppCompatActivity() {
     // system installer; pendingInstallApk survives the trip to the
     // "install unknown apps" settings screen.
     @Volatile private var updateDownloading = false
+    // «Позже» during the download (or while waiting for the install
+    // permission): the APK still lands in cache, but the installer
+    // must not pop up on its own.
+    @Volatile private var suppressAutoInstall = false
     private var pendingInstallApk: java.io.File? = null
     private var awaitingInstallPermission = false
     
@@ -778,6 +782,12 @@ class MainActivity : AppCompatActivity() {
         @android.webkit.JavascriptInterface
         fun downloadUpdate(url: String, version: String) {
             downloadAndInstallUpdate(url, version)
+        }
+
+        @android.webkit.JavascriptInterface
+        fun cancelPendingInstall() {
+            suppressAutoInstall = true
+            awaitingInstallPermission = false
         }
 
         @android.webkit.JavascriptInterface
@@ -3010,13 +3020,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
         updateDownloading = true
+        suppressAutoInstall = false
+        pendingInstallApk = null
         val safeVersion = version.filter { it.isDigit() || it == '.' }.ifBlank { "new" }
         lifecycleScope.launch(Dispatchers.IO) {
             var conn: java.net.HttpURLConnection? = null
             try {
                 val dir = java.io.File(cacheDir, "updates").apply { mkdirs() }
-                // Drop stale APKs from earlier versions.
-                dir.listFiles()?.forEach { if (it.name.endsWith(".apk")) it.delete() }
+                // Drop stale APKs (and partial downloads) from earlier versions.
+                dir.listFiles()?.forEach {
+                    if (it.name.endsWith(".apk") || it.name.endsWith(".apk.part")) it.delete()
+                }
                 val outFile = java.io.File(dir, "Bookstore2-$safeVersion.apk")
                 val tmpFile = java.io.File(dir, "Bookstore2-$safeVersion.apk.part")
                 conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
@@ -3062,10 +3076,12 @@ class MainActivity : AppCompatActivity() {
                 if (!tmpFile.renameTo(outFile)) throw java.io.IOException("Не удалось сохранить файл обновления")
                 pendingInstallApk = outFile
                 parserCallback("if (window.onUpdateDownloadDone) onUpdateDownloadDone();")
-                withContext(Dispatchers.Main) { installApk(outFile) }
+                if (!suppressAutoInstall) {
+                    withContext(Dispatchers.Main) { installApk(outFile) }
+                }
             } catch (e: Exception) {
                 AppLogger.w(TAG, "Update download failed: ${e.message}")
-                val msg = (e.message ?: "ошибка сети").replace("'", " ")
+                val msg = (e.message ?: "ошибка сети").replace('\'', ' ').replace('\\', ' ').replace('\n', ' ').replace('\r', ' ')
                 parserCallback("if (window.onUpdateDownloadError) onUpdateDownloadError('Не удалось скачать обновление: $msg');")
             } finally {
                 conn?.disconnect()
@@ -3099,7 +3115,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         } catch (e: Exception) {
             AppLogger.w(TAG, "Update install launch failed: ${e.message}")
-            val msg = (e.message ?: "неизвестная ошибка").replace("'", " ")
+            val msg = (e.message ?: "неизвестная ошибка").replace('\'', ' ').replace('\\', ' ').replace('\n', ' ').replace('\r', ' ')
             parserCallback("if (window.onUpdateDownloadError) onUpdateDownloadError('Не удалось открыть установщик: $msg');")
         }
     }
